@@ -138,6 +138,17 @@ export function ChannelToolbarButton(props: ChannelToolbarButtonProps) {
 const headerBarButtons = new Map<string, ButtonEntry>();
 const channelToolbarButtons = new Map<string, ButtonEntry>();
 
+let sortedHeaderBarButtons: Array<[string, ButtonEntry]> = [];
+let sortedChannelToolbarButtons: Array<[string, ButtonEntry]> = [];
+
+function rebuildSortedHeaderBarButtons() {
+    sortedHeaderBarButtons = Array.from(headerBarButtons).sort(([, a], [, b]) => a.priority - b.priority);
+}
+
+function rebuildSortedChannelToolbarButtons() {
+    sortedChannelToolbarButtons = Array.from(channelToolbarButtons).sort(([, a], [, b]) => a.priority - b.priority);
+}
+
 const headerBarListeners = new Set<() => void>();
 const channelToolbarListeners = new Set<() => void>();
 
@@ -159,6 +170,7 @@ const channelToolbarListeners = new Set<() => void>();
  */
 export function addHeaderBarButton(id: string, render: HeaderBarButtonFactory, priority = 0) {
     headerBarButtons.set(id, { render, priority });
+    rebuildSortedHeaderBarButtons();
     headerBarListeners.forEach(listener => listener());
 }
 
@@ -168,8 +180,10 @@ export function addHeaderBarButton(id: string, render: HeaderBarButtonFactory, p
  * @param id - The identifier used when adding the button
  */
 export function removeHeaderBarButton(id: string) {
-    headerBarButtons.delete(id);
-    headerBarListeners.forEach(listener => listener());
+    if (headerBarButtons.delete(id)) {
+        rebuildSortedHeaderBarButtons();
+        headerBarListeners.forEach(listener => listener());
+    }
 }
 
 /**
@@ -190,6 +204,7 @@ export function removeHeaderBarButton(id: string) {
  */
 export function addChannelToolbarButton(id: string, render: HeaderBarButtonFactory, priority = 0) {
     channelToolbarButtons.set(id, { render, priority });
+    rebuildSortedChannelToolbarButtons();
     channelToolbarListeners.forEach(listener => listener());
 }
 
@@ -199,8 +214,10 @@ export function addChannelToolbarButton(id: string, render: HeaderBarButtonFacto
  * @param id - The identifier used when adding the button
  */
 export function removeChannelToolbarButton(id: string) {
-    channelToolbarButtons.delete(id);
-    channelToolbarListeners.forEach(listener => listener());
+    if (channelToolbarButtons.delete(id)) {
+        rebuildSortedChannelToolbarButtons();
+        channelToolbarListeners.forEach(listener => listener());
+    }
 }
 
 function HeaderBarButtons() {
@@ -212,13 +229,13 @@ function HeaderBarButtons() {
         return () => { headerBarListeners.delete(listener); };
     }, []);
 
-    return Array.from(headerBarButtons)
-        .sort(([, a], [, b]) => a.priority - b.priority)
-        .map(([id, { render: Button }]) => (
-            <ErrorBoundary noop key={id} onError={e => logger.error(`Failed to render header bar button: ${id}`, e.error)}>
-                <Button />
-            </ErrorBoundary>
-        ));
+    if (sortedHeaderBarButtons.length === 0) return null;
+
+    return sortedHeaderBarButtons.map(([id, { render: Button }]) => (
+        <ErrorBoundary noop key={id} onError={e => logger.error(`Failed to render header bar button: ${id}`, e.error)}>
+            <Button />
+        </ErrorBoundary>
+    ));
 }
 
 function ChannelToolbarButtons() {
@@ -230,13 +247,13 @@ function ChannelToolbarButtons() {
         return () => { channelToolbarListeners.delete(listener); };
     }, []);
 
-    return Array.from(channelToolbarButtons)
-        .sort(([, a], [, b]) => a.priority - b.priority)
-        .map(([id, { render: Button }]) => (
-            <ErrorBoundary noop key={id} onError={e => logger.error(`Failed to render channel toolbar button: ${id}`, e.error)}>
-                <Button />
-            </ErrorBoundary>
-        ));
+    if (sortedChannelToolbarButtons.length === 0) return null;
+
+    return sortedChannelToolbarButtons.map(([id, { render: Button }]) => (
+        <ErrorBoundary noop key={id} onError={e => logger.error(`Failed to render channel toolbar button: ${id}`, e.error)}>
+            <Button />
+        </ErrorBoundary>
+    ));
 }
 
 /** @internal Injected by HeaderBarAPI patch (do NOT call directly) */

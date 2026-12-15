@@ -93,12 +93,12 @@ export async function buildOrWatchAll(buildConfigs) {
             context(cfg).then(ctx => ctx.watch())
         ));
     } else {
-        for (const cfg of buildConfigs) {
-            await build(cfg).catch(error => {
+        await Promise.all(buildConfigs.map(cfg =>
+            build(cfg).catch(error => {
                 console.error(error.message);
                 process.exit(1);
-            });
-        }
+            })
+        ));
     }
 }
 
@@ -345,7 +345,11 @@ export const stylePlugin = {
             namespace: "managed-style",
         }));
         onLoad({ filter: /\.css$/, namespace: "managed-style" }, async ({ path }) => {
-            const css = await readFile(path, "utf-8");
+            let css = await readFile(path, "utf-8");
+            if (!IS_DEV && !IS_REPORTER) {
+                const res = await esbuild.transform(css, { loader: "css", minify: true });
+                css = res.code.trimEnd();
+            }
             const name = relative(process.cwd(), path).replaceAll("\\", "/");
 
             return {
@@ -365,6 +369,8 @@ export const commonOpts = {
     logLevel: "info",
     bundle: true,
     minify: !watch && !IS_REPORTER,
+    treeShaking: true,
+    drop: !IS_DEV && !IS_REPORTER ? ["debugger"] : [],
     sourcemap: watch ? "inline" : "external",
     legalComments: "linked",
     banner,

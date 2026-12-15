@@ -29,6 +29,61 @@ import type { AnyModuleFactory, AnyWebpackRequire } from "./types";
 
 const logger = new Logger("Webpack");
 
+const SYM_ORIG_FACTORIES = Symbol.for("WebpackPatcher.originalModuleFactories");
+const SYM_UNWRAP = Symbol.for("WebpackPatcher.unwrapFactory");
+
+let activeToStringCache: Map<Function, string> | null = null;
+
+function fnToString(fn: Function): string {
+    if (activeToStringCache !== null) {
+        let cached = activeToStringCache.get(fn);
+        if (cached === undefined) {
+            cached = Function.prototype.toString.call(fn);
+            activeToStringCache.set(fn, cached);
+        }
+        return cached;
+    }
+    return Function.prototype.toString.call(fn);
+}
+
+export function runWithToStringCache<T>(cb: () => T): T {
+    const prev = activeToStringCache;
+    const localCache = new Map<Function, string>();
+    activeToStringCache = localCache;
+    try {
+        return cb();
+    } finally {
+        activeToStringCache = prev;
+        localCache.clear();
+    }
+}
+
+const cssModules: object[] = [];
+const cssModuleSet = new WeakSet<object>();
+
+export function registerCssModule(exports: any) {
+    if (typeof exports !== "object" || exports === null || cssModuleSet.has(exports)) return;
+
+    const proto = Object.getPrototypeOf(exports);
+    if (proto !== Object.prototype && proto !== null) return;
+
+    let checked = 0;
+    for (const key in exports) {
+        try {
+            const val = exports[key];
+            if (typeof val !== "string" || val.length === 0) return;
+            if (++checked >= 2) break;
+        } catch {
+            return;
+        }
+    }
+
+    if (checked > 0) {
+        cssModuleSet.add(exports);
+        cssModules.push(exports);
+    }
+}
+
 export let _resolveReady: () => void;
 /**
  * Fired once a gateway connection to Discord has been established.
@@ -47,33 +102,84 @@ export type PropsFilter = Array<string>;
 export type CodeFilter = Array<string | RegExp>;
 export type StoreNameFilter = string;
 
-export const stringMatches = (s: string, filter: CodeFilter) =>
-    filter.every(f =>
-        typeof f === "string"
-            ? s.includes(f)
-            : (f.global && (f.lastIndex = 0), f.test(s))
-    );
+export const stringMatches = (s: string, filter: CodeFilter) => {
+    for (let i = 0; i < filter.length; i++) {
+        const f = filter[i];
+        if (typeof f === "string") {
+            if (!s.includes(f)) return false;
+        } else {
+            if (f.global) f.lastIndex = 0;
+            if (!f.test(s)) return false;
+        }
+    }
+    return true;
+};
 
 export function makeClassNameRegex(className: string) {
     return new RegExp(`(?<=^|\\s)${escapeRegExp(className)}(?:_\\S*)?(?=$|\\s)`);
 }
 
+function matchesClassNames(m: any, classes: ReadonlyArray<string>, regexes: RegExp[]): boolean {
+    if (typeof m !== "object" || m === null) return false;
+
+    const len = classes.length;
+    if (len === 0) return true;
+
+    let matchedMask = 0;
+    const allMask = (1 << len) - 1;
+
+    for (const k in m) {
+        let val: any;
+        try {
+            val = m[k];
+        } catch {
+            return false;
+        }
+        if (typeof val !== "string") continue;
+
+        for (let i = 0; i < len; i++) {
+            if ((matchedMask & (1 << i)) !== 0) continue;
+            if (val.includes(classes[i]) && regexes[i].test(val)) {
+                matchedMask |= 1 << i;
+                if (matchedMask === allMask) return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 export const filters = {
     byProps: (...props: PropsFilter): FilterFn => {
-        const filter = m => props.length === 1
-            ? m[props[0]] !== void 0
-            : props.every(p => m[p] !== void 0);
+        let filter: any;
+        if (props.length === 1) {
+            const p0 = props[0];
+            filter = (m: any) => m[p0] !== void 0;
+        } else if (props.length === 2) {
+            const [p0, p1] = props;
+            filter = (m: any) => m[p0] !== void 0 && m[p1] !== void 0;
+        } else if (props.length === 3) {
+            const [p0, p1, p2] = props;
+            filter = (m: any) => m[p0] !== void 0 && m[p1] !== void 0 && m[p2] !== void 0;
+        } else {
+            filter = (m: any) => {
+                for (let i = 0; i < props.length; i++) {
+                    if (m[props[i]] === void 0) return false;
+                }
+                return true;
+            };
+        }
 
         filter.$$vencordProps = [...props];
         filter.$$vencordFilter = "byProps";
-        return filter;
+        return filter as FilterFn;
     },
 
     byCode: (...code: CodeFilter): FilterFn => {
         const parsedCode = code.map(canonicalizeMatch);
         const filter = m => {
             if (typeof m !== "function") return false;
-            return stringMatches(Function.prototype.toString.call(m), parsedCode);
+            return stringMatches(fnToString(m), parsedCode);
         };
 
         filter.$$vencordProps = [...code];
@@ -107,17 +213,38 @@ export const filters = {
     byClassNames: (...classes: string[]): FilterFn => {
         const regexes = classes.map(makeClassNameRegex);
 
-        return (m: any) => {
-            if (typeof m !== "object") return false;
+        if (classes.length <= 30) {
+            return (m: any) => matchesClassNames(m, classes, regexes);
+        }
 
-            // Some exports might have not been initialized yet due to circular imports, so try catch it.
-            try {
-                var values = Object.values(m);
-            } catch {
-                return false;
+        return (m: any) => {
+            if (typeof m !== "object" || m === null) return false;
+
+            const values: string[] = [];
+            for (const k in m) {
+                try {
+                    const v = m[k];
+                    if (typeof v === "string") values.push(v);
+                } catch {
+                    return false;
+                }
             }
 
-            return regexes.every(cls => values.some(v => typeof v === "string" && cls.test(v)));
+            for (let i = 0; i < regexes.length; i++) {
+                const cls = classes[i];
+                const re = regexes[i];
+                let found = false;
+                for (let j = 0; j < values.length; j++) {
+                    const v = values[j];
+                    if (v.includes(cls) && re.test(v)) {
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) return false;
+            }
+
+            return true;
         };
     }
 };
@@ -330,48 +457,58 @@ export const findBulk = traceFunction("findBulk", function findBulk(...filterFns
         return find(filterFns[0]);
     }
 
-    const filters = filterFns as Array<FilterFn | undefined>;
+    const filterList = filterFns as Array<FilterFn | undefined>;
 
     let found = 0;
     const results = Array(length);
 
-    outer:
-    for (const key in cache) {
-        const mod = cache[key];
-        if (mod == null || mod.exports == null) continue;
+    runWithToStringCache(() => {
+        outer:
+        for (const key in cache) {
+            const mod = cache[key];
+            if (mod == null || mod.exports == null) continue;
 
-        for (let j = 0; j < length; j++) {
-            const filter = filters[j];
-            // Already done
-            if (filter === undefined) continue;
+            let nestedValues: any[] | undefined;
 
-            if (filter(mod.exports)) {
-                results[j] = mod.exports;
-                filters[j] = undefined;
-                if (++found === length) break outer;
-                break;
-            }
+            for (let j = 0; j < length; j++) {
+                const filter = filterList[j];
+                // Already done
+                if (filter === undefined) continue;
 
-            if (typeof mod.exports !== "object")
-                continue;
-
-            for (const nestedMod in mod.exports) {
-                // Some exports might have not been initialized yet due to circular imports, so try catch it.
-                try {
-                    var nested = mod.exports[nestedMod];
-                } catch {
-                    continue;
+                if (filter(mod.exports)) {
+                    results[j] = mod.exports;
+                    filterList[j] = undefined;
+                    if (++found === length) break outer;
+                    break;
                 }
 
-                if (nested && filter(nested)) {
-                    results[j] = nested;
-                    filters[j] = undefined;
-                    if (++found === length) break outer;
-                    continue outer;
+                if (typeof mod.exports !== "object")
+                    continue;
+
+                if (nestedValues === undefined) {
+                    nestedValues = [];
+                    for (const nestedMod in mod.exports) {
+                        try {
+                            const nested = mod.exports[nestedMod];
+                            if (nested) nestedValues.push(nested);
+                        } catch {
+                            continue;
+                        }
+                    }
+                }
+
+                for (let k = 0; k < nestedValues.length; k++) {
+                    const nested = nestedValues[k];
+                    if (filter(nested)) {
+                        results[j] = nested;
+                        filterList[j] = undefined;
+                        if (++found === length) break outer;
+                        continue outer;
+                    }
                 }
             }
         }
-    }
+    });
 
     if (found !== length) {
         const err = new Error(`Got ${length} filters, but only found ${found} modules!`);
@@ -394,8 +531,11 @@ export const findBulk = traceFunction("findBulk", function findBulk(...filterFns
 export const findModuleId = traceFunction("findModuleId", function findModuleId(...code: CodeFilter) {
     code = code.map(canonicalizeMatch);
 
-    for (const id in wreq.m) {
-        if (stringMatches(wreq.m[id].toString(), code)) return id;
+    const factories = (wreq.m as AnyWebpackRequire["m"])[SYM_ORIG_FACTORIES] ?? wreq.m;
+    for (const id in factories) {
+        const factory = factories[id] as any;
+        const raw = factory?.[SYM_UNWRAP] ?? factory;
+        if (stringMatches(Function.prototype.toString.call(raw), code)) return id;
     }
 
     const err = new Error("Didn't find module with code(s):\n" + code.join("\n"));
@@ -504,6 +644,8 @@ export function findByCodeLazy(...code: CodeFilter) {
     return proxyLazy(() => findByCode(...code));
 }
 
+let libdiscoreGetter: (() => any) | null | undefined;
+
 function populateFluxStoreMap() {
     const { Flux } = require("./common") as typeof import("./common");
 
@@ -512,8 +654,13 @@ function populateFluxStoreMap() {
     );
 
     try {
-        const getLibdiscore = findByCode("libdiscoreWasm is not initialized");
-        const libdiscoreExports = getLibdiscore();
+        if (libdiscoreGetter === undefined) {
+            const found = find(filters.byCode("libdiscoreWasm is not initialized"), { isIndirect: true });
+            if (found) libdiscoreGetter = found;
+        }
+        if (!libdiscoreGetter) return;
+
+        const libdiscoreExports = libdiscoreGetter();
 
         for (const libdiscoreExportName in libdiscoreExports) {
             if (!libdiscoreExportName.endsWith("Store")) {
@@ -612,22 +759,46 @@ export function findExportedComponentLazy<T extends object = any>(...props: Prop
 }
 
 export function mapMangledCssClasses<S extends string>(mappedModule: object, classes: S[] | ReadonlyArray<S>): Record<S, string> {
-    const values = Object.values(mappedModule);
     const mapped = {} as Record<S, string>;
 
-    for (const cls of classes) {
+    for (let i = 0; i < classes.length; i++) {
+        const cls = classes[i];
         const re = makeClassNameRegex(cls);
-        mapped[cls] = values.find(v => typeof v === "string" && re.test(v)) as string;
+        let found: string | undefined;
 
-        if (!mapped[cls]) // this should never happen unless this is used manually with invalid input
+        for (const k in mappedModule) {
+            const v = (mappedModule as any)[k];
+            if (typeof v === "string" && v.includes(cls) && re.test(v)) {
+                found = v;
+                break;
+            }
+        }
+
+        if (!found) // this should never happen unless this is used manually with invalid input
             throw new Error(`mapMangledCssClasses: Invalid input. ${cls} not found in module`);
+
+        mapped[cls] = found;
     }
 
     return mapped;
 }
 
 export function findCssClasses<S extends string>(...classes: S[]): Record<S, string> {
-    const res = find(filters.byClassNames(...classes), { isIndirect: true, topLevelOnly: true });
+    let res: any = null;
+    if (!IS_ANTI_CRASH_TEST && cssModules.length > 0 && classes.length <= 30) {
+        const regexes = classes.map(makeClassNameRegex);
+        for (let i = 0; i < cssModules.length; i++) {
+            const mod = cssModules[i];
+            if (matchesClassNames(mod, classes, regexes)) {
+                res = mod;
+                break;
+            }
+        }
+    }
+
+    if (!res) {
+        res = find(filters.byClassNames(...classes), { isIndirect: true, topLevelOnly: true });
+    }
 
     if (!res) {
         handleModuleNotFound("findCssClasses", ...classes);
@@ -834,13 +1005,14 @@ export function search(...code: CodeFilter) {
     code = code.map(canonicalizeMatch);
 
     const results = {} as Record<number, Function>;
-    const factories = wreq.m;
+    const factories = (wreq.m as AnyWebpackRequire["m"])[SYM_ORIG_FACTORIES] ?? wreq.m;
 
     for (const id in factories) {
-        const factory = factories[id];
+        const factory = factories[id] as any;
+        const raw = factory?.[SYM_UNWRAP] ?? factory;
 
-        if (stringMatches(factory.toString(), code))
-            results[id] = factory;
+        if (stringMatches(Function.prototype.toString.call(raw), code))
+            results[id] = wreq.m[id];
     }
 
     return results;

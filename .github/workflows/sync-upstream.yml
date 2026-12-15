@@ -1,0 +1,124 @@
+name: Sync Upstream Equicord
+
+on:
+    schedule:
+        - cron: "0 6 * * *"
+    workflow_dispatch:
+
+permissions:
+    contents: write
+    pull-requests: write
+    issues: write
+
+jobs:
+    sync:
+        name: Merge and Validate Upstream
+        runs-on: ubuntu-latest
+        outputs:
+            synced: ${{ steps.sync.outputs.synced }}
+
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 0
+                  ref: main
+
+            - name: Fetch and merge upstream Equicord
+              id: merge
+              run: |
+                  git config user.name "github-actions[bot]"
+                  git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+                  git remote add upstream https://github.com/Equicord/Equicord.git || git remote set-url upstream https://github.com/Equicord/Equicord.git
+                  git fetch upstream main
+
+                  UPSTREAM_SHA=$(git rev-parse upstream/main)
+                  echo "upstream_sha=${UPSTREAM_SHA}" >> "$GITHUB_OUTPUT"
+
+                  BEHIND=$(git rev-list --count HEAD..upstream/main)
+                  echo "Commits behind upstream/main: ${BEHIND}"
+
+                  if [ "${BEHIND}" -eq 0 ]; then
+                      echo "merged=false" >> "$GITHUB_OUTPUT"
+                      echo "conflict=false" >> "$GITHUB_OUTPUT"
+                      exit 0
+                  fi
+
+                  if git merge --no-edit upstream/main; then
+                      echo "merged=true" >> "$GITHUB_OUTPUT"
+                      echo "conflict=false" >> "$GITHUB_OUTPUT"
+                  else
+                      git merge --abort || true
+                      echo "merged=false" >> "$GITHUB_OUTPUT"
+                      echo "conflict=true" >> "$GITHUB_OUTPUT"
+                  fi
+
+            - name: Setup PNPM
+              if: steps.merge.outputs.merged == 'true'
+              uses: pnpm/setup@fa36a5ef7dcdefc3a7cb25655c122e00cf6e636e # v3.1.2
+              with:
+                  runtime: node@v24
+                  require-lockfile: true
+
+            - name: Validate merged build and checks
+              id: validate
+              if: steps.merge.outputs.merged == 'true'
+              continue-on-error: true
+              run: |
+                  pnpm install --frozen-lockfile
+                  pnpm buildStandalone
+                  pnpm testTsc
+                  pnpm lint:intl
+                  pnpm lint:patches
+                  pnpm generatePluginJson
+
+            - name: Push sync or report failure
+              id: sync
+              if: always()
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: |
+                  if [ "${{ steps.merge.outputs.merged }}" = "true" ] && [ "${{ steps.validate.outcome }}" = "success" ]; then
+                      git push origin main
+                      echo "synced=true" >> "$GITHUB_OUTPUT"
+                      exit 0
+                  fi
+
+                  echo "synced=false" >> "$GITHUB_OUTPUT"
+
+                  REASON=""
+                  if [ "${{ steps.merge.outputs.conflict }}" = "true" ]; then
+                      REASON="Automatic merge with Equicord/Equicord@main produced merge conflicts."
+                  elif [ "${{ steps.validate.outcome }}" = "failure" ]; then
+                      REASON="Merged Equicord/Equicord@main cleanly, but build or validation checks failed."
+                  else
+                      exit 0
+                  fi
+
+                  UPSTREAM_SHA="${{ steps.merge.outputs.upstream_sha }}"
+                  BODY=$(printf "Upstream sync failed for \`Equicord/Equicord@%s\`.\n\n**Reason:** %s\n\n\`main\` and the \`latest\` release were left untouched so autoupdates remain intact.\n\nWorkflow run: %s/actions/runs/%s" \
+                      "$UPSTREAM_SHA" "$REASON" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")
+
+                  gh label create upstream-sync --color "D93F0B" --description "Automated upstream Equicord sync notifications" --force >/dev/null 2>&1 || true
+
+                  EXISTING=$(gh issue list --state open --label upstream-sync --limit 1 --json number --jq '.[0].number // empty')
+                  if [ -n "$EXISTING" ]; then
+                      gh issue comment "$EXISTING" --body "$BODY"
+                  else
+                      gh issue create \
+                          --title "Upstream Equicord sync requires manual resolution" \
+                          --label "upstream-sync" \
+                          --body "$BODY"
+                  fi
+
+                  exit 1
+
+    release:
+        name: Publish Updated Release
+        needs: sync
+        if: needs.sync.outputs.synced == 'true'
+        permissions:
+            contents: write
+        uses: ./.github/workflows/build.yml
+        secrets: inherit

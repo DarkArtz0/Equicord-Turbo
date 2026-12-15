@@ -51,6 +51,7 @@ export class SettingsStore<T extends object> {
     private prefixListeners = new Map<string, Set<(newData: any, path: string) => void>>();
     private globalListeners = new Set<(newData: T, path: string) => void>();
     private readonly proxyContexts = new WeakMap<any, ProxyContext<T>>();
+    private proxyCache = new WeakMap<any, { proxy: any; root: T; path: string; parent: any; key: any; }>();
 
     private readonly proxyHandler: ProxyHandler<any> = (() => {
         const self = this;
@@ -65,7 +66,7 @@ export class SettingsStore<T extends object> {
                     return target;
                 }
 
-                let v = Reflect.get(target, key, receiver);
+                let v = target[key];
 
                 const proxyContext = self.proxyContexts.get(target);
                 if (proxyContext == null) {
@@ -74,7 +75,7 @@ export class SettingsStore<T extends object> {
 
                 const { root, path } = proxyContext;
 
-                if (!(key in target) && self.getDefaultValue != null) {
+                if (v === undefined && !(key in target) && self.getDefaultValue != null) {
                     v = self.getDefaultValue({
                         target,
                         key,
@@ -83,9 +84,15 @@ export class SettingsStore<T extends object> {
                     });
                 }
 
-                if (typeof v === "object" && v !== null && !v[SYM_IS_PROXY]) {
-                    const getPath = `${path}${path && "."}${key}`;
-                    return self.makeProxy(v, root, getPath);
+                if (typeof v === "object" && v !== null) {
+                    const cached = self.proxyCache.get(v);
+                    if (cached !== undefined && cached.root === root && cached.parent === target && cached.key === key) {
+                        return cached.proxy;
+                    }
+                    if (!v[SYM_IS_PROXY]) {
+                        const getPath = path ? `${path}.${String(key)}` : String(key);
+                        return self.makeProxy(v, root, getPath, target, key);
+                    }
                 }
 
                 return v;
@@ -150,43 +157,64 @@ export class SettingsStore<T extends object> {
         Object.assign(this, options);
     }
 
-    private makeProxy(object: any, root: T = object, path = "") {
+    private makeProxy(object: any, root: T = object, path = "", parent: any = null, key: any = null) {
+        const cached = this.proxyCache.get(object);
+        if (cached !== undefined && cached.root === root && cached.path === path) {
+            return cached.proxy;
+        }
+
         this.proxyContexts.set(object, {
             root,
             path
         });
 
-        return new Proxy(object, this.proxyHandler);
+        const proxy = new Proxy(object, this.proxyHandler);
+        this.proxyCache.set(object, {
+            proxy,
+            root,
+            path,
+            parent,
+            key
+        });
+
+        return proxy;
     }
 
-    private notifyPrefixListeners(pathString: string, pathElements: string[], value: any) {
-        for (let i = 1; i <= pathElements.length; i++) {
-            const prefix = pathElements.slice(0, i).join(".");
+    private notifyPrefixListeners(pathString: string, value: any) {
+        if (this.prefixListeners.size === 0) return;
+
+        let pos = -1;
+        while ((pos = pathString.indexOf(".", pos + 1)) !== -1) {
+            const prefix = pathString.slice(0, pos);
             this.prefixListeners.get(prefix)?.forEach(cb => cb(value, pathString));
         }
+        this.prefixListeners.get(pathString)?.forEach(cb => cb(value, pathString));
     }
 
     private notifyListeners(pathStr: string, value: any, root: T) {
-        const paths = pathStr.split(".");
+        if (pathStr.startsWith("plugins.")) {
+            const paths = pathStr.split(".");
+            // Because we support any type of settings with OptionType.CUSTOM, and those objects get proxied recursively,
+            // the path ends up including all the nested paths (plugins.pluginName.settingName.example.one).
+            // So, we need to extract the top-level setting path (plugins.pluginName.settingName),
+            // to be able to notify globalListeners and top-level setting name listeners (let { settingName } = settings.use(["settingName"]),
+            // with the new value
+            if (paths.length > 3) {
+                const settingPath = paths.slice(0, 3);
+                const settingPathStr = settingPath.join(".");
+                const settingValue = settingPath.reduce((acc, curr) => acc[curr], root);
 
-        // Because we support any type of settings with OptionType.CUSTOM, and those objects get proxied recursively,
-        // the path ends up including all the nested paths (plugins.pluginName.settingName.example.one).
-        // So, we need to extract the top-level setting path (plugins.pluginName.settingName),
-        // to be able to notify globalListeners and top-level setting name listeners (let { settingName } = settings.use(["settingName"]),
-        // with the new value
-        if (paths.length > 3 && paths[0] === "plugins") {
-            const settingPath = paths.slice(0, 3);
-            const settingPathStr = settingPath.join(".");
-            const settingValue = settingPath.reduce((acc, curr) => acc[curr], root);
-
-            this.globalListeners.forEach(cb => cb(root, settingPathStr));
-            this.pathListeners.get(settingPathStr)?.forEach(cb => cb(settingValue));
+                this.globalListeners.forEach(cb => cb(root, settingPathStr));
+                this.pathListeners.get(settingPathStr)?.forEach(cb => cb(settingValue));
+            } else {
+                this.globalListeners.forEach(cb => cb(root, pathStr));
+            }
         } else {
             this.globalListeners.forEach(cb => cb(root, pathStr));
         }
 
         this.pathListeners.get(pathStr)?.forEach(cb => cb(value));
-        this.notifyPrefixListeners(pathStr, paths, value);
+        this.notifyPrefixListeners(pathStr, value);
     }
 
     /**
@@ -200,6 +228,7 @@ export class SettingsStore<T extends object> {
     public setData(value: T, pathToNotify?: string) {
         if (this.readOnly) throw new Error("SettingsStore is read-only");
 
+        this.proxyCache = new WeakMap();
         this.plain = value;
         this.store = this.makeProxy(value);
 
@@ -218,7 +247,7 @@ export class SettingsStore<T extends object> {
             }
 
             this.pathListeners.get(pathToNotify)?.forEach(cb => cb(v));
-            this.notifyPrefixListeners(pathToNotify, path, v);
+            this.notifyPrefixListeners(pathToNotify, v);
         }
 
         this.markAsChanged();

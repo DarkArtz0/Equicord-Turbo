@@ -33,29 +33,42 @@ export type MemberListDecoratorFactory = (props: DecoratorProps) => JSX.Element 
 type OnlyIn = "guilds" | "dms";
 
 export const decoratorsFactories = new Map<string, { render: MemberListDecoratorFactory, onlyIn?: OnlyIn; }>();
+let guildDecorators: Array<[string, MemberListDecoratorFactory]> = [];
+let dmDecorators: Array<[string, MemberListDecoratorFactory]> = [];
+
+function rebuildDecoratorCaches() {
+    const nextGuild: Array<[string, MemberListDecoratorFactory]> = [];
+    const nextDm: Array<[string, MemberListDecoratorFactory]> = [];
+
+    for (const [key, { render, onlyIn }] of decoratorsFactories.entries()) {
+        if (onlyIn !== "dms") nextGuild.push([key, render]);
+        if (onlyIn !== "guilds") nextDm.push([key, render]);
+    }
+
+    guildDecorators = nextGuild;
+    dmDecorators = nextDm;
+}
 
 export function addMemberListDecorator(identifier: string, render: MemberListDecoratorFactory, onlyIn?: OnlyIn) {
     decoratorsFactories.set(identifier, { render, onlyIn });
+    rebuildDecoratorCaches();
 }
 
 export function removeMemberListDecorator(identifier: string) {
-    decoratorsFactories.delete(identifier);
+    if (decoratorsFactories.delete(identifier)) {
+        rebuildDecoratorCaches();
+    }
 }
 
-export function __getDecorators(props: DecoratorProps, type: "guild" | "dm"): JSX.Element {
-    const decorators = Array.from(
-        decoratorsFactories.entries(),
-        ([key, { render: Decorator, onlyIn }]) => {
-            if ((onlyIn === "guilds" && type !== "guild") || (onlyIn === "dms" && type !== "dm"))
-                return null;
+export function __getDecorators(props: DecoratorProps, type: "guild" | "dm"): JSX.Element | null {
+    const list = type === "guild" ? guildDecorators : dmDecorators;
+    if (list.length === 0) return null;
 
-            return (
-                <ErrorBoundary noop key={key} message={`Failed to render ${key} Member List Decorator`}>
-                    <Decorator {...props} type={type} />
-                </ErrorBoundary>
-            );
-        }
-    );
+    const decorators = list.map(([key, Decorator]) => (
+        <ErrorBoundary noop key={key} message={`Failed to render ${key} Member List Decorator`}>
+            <Decorator {...props} type={type} />
+        </ErrorBoundary>
+    ));
 
     return (
         <div className="vc-member-list-decorators-wrapper">

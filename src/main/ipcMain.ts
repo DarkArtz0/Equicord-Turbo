@@ -35,6 +35,22 @@ import { ensureSafePath } from "./utils/ensureSafePath";
 import { makeLinksOpenExternally } from "./utils/externalLinks";
 
 const RENDERER_CSS_PATH = join(__dirname, "renderer.css");
+const RENDERER_JS_PATH = join(__dirname, "renderer.js");
+
+let cachedRendererCss: string | null = null;
+let cachedRendererJs: string | null = null;
+
+if (!IS_DEV) {
+    readFile(RENDERER_CSS_PATH, "utf-8")
+        .then(css => { cachedRendererCss = css; })
+        .catch(() => { });
+
+    if (IS_DISCORD_DESKTOP) {
+        readFile(RENDERER_JS_PATH, "utf-8")
+            .then(js => { cachedRendererJs = js; })
+            .catch(() => { });
+    }
+}
 
 mkdirSync(THEMES_DIR, { recursive: true });
 
@@ -210,11 +226,22 @@ app.on("before-quit", async event => {
     }
 });
 
-ipcMain.handle(IpcEvents.GET_RENDERER_CSS, () => readFile(RENDERER_CSS_PATH, "utf-8"));
+ipcMain.handle(IpcEvents.GET_RENDERER_CSS, async () => {
+    if (!IS_DEV && cachedRendererCss !== null) return cachedRendererCss;
+
+    const css = await readFile(RENDERER_CSS_PATH, "utf-8");
+    if (!IS_DEV) cachedRendererCss = css;
+    return css;
+});
 
 if (IS_DISCORD_DESKTOP) {
     ipcMain.on(IpcEvents.PRELOAD_GET_RENDERER_JS, e => {
-        e.returnValue = readFileSync(join(__dirname, "renderer.js"), "utf-8");
+        if (!IS_DEV) {
+            cachedRendererJs ??= readFileSync(RENDERER_JS_PATH, "utf-8");
+            e.returnValue = cachedRendererJs;
+        } else {
+            e.returnValue = readFileSync(RENDERER_JS_PATH, "utf-8");
+        }
     });
 }
 

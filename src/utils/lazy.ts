@@ -29,50 +29,99 @@ export function makeLazy<T>(factory: () => T, attempts = 5): () => T {
     };
 }
 
-// Proxies demand that these properties be unmodified, so proxyLazy
-// will always return the function default for them.
-const unconfigurable = ["arguments", "caller", "prototype"];
-
-const handler: ProxyHandler<any> = {};
+const SYM_LAZY_TICK = Symbol("vencord.lazy.tick");
+const SYM_LAZY_ATTEMPTS = Symbol("vencord.lazy.attempts");
 
 export const SYM_LAZY_GET = Symbol.for("vencord.lazy.get");
 export const SYM_LAZY_CACHED = Symbol.for("vencord.lazy.cached");
+
+let currentTick = 0;
+let tickScheduled = false;
+
+function getCurrentTick() {
+    if (!tickScheduled) {
+        tickScheduled = true;
+        setTimeout(() => {
+            currentTick++;
+            tickScheduled = false;
+        }, 0);
+    }
+    return currentTick;
+}
+
+const baseHandler: ProxyHandler<any> = {};
 
 for (const method of [
     "apply",
     "construct",
     "defineProperty",
     "deleteProperty",
-    "getOwnPropertyDescriptor",
     "getPrototypeOf",
     "has",
     "isExtensible",
-    "ownKeys",
     "preventExtensions",
     "set",
     "setPrototypeOf"
-]) {
-    handler[method] =
-        (target: any, ...args: any[]) => Reflect[method](target[SYM_LAZY_GET](), ...args);
+] as const) {
+    baseHandler[method] =
+        (target: any, ...args: any[]) => (Reflect[method] as any)(target[SYM_LAZY_GET](), ...args);
 }
 
-handler.ownKeys = target => {
+baseHandler.ownKeys = target => {
     const v = target[SYM_LAZY_GET]();
     const keys = Reflect.ownKeys(v);
-    for (const key of unconfigurable) {
-        if (!keys.includes(key)) keys.push(key);
-    }
+    if (!keys.includes("arguments")) keys.push("arguments");
+    if (!keys.includes("caller")) keys.push("caller");
+    if (!keys.includes("prototype")) keys.push("prototype");
     return keys;
 };
 
-handler.getOwnPropertyDescriptor = (target, p) => {
-    if (typeof p === "string" && unconfigurable.includes(p))
+baseHandler.getOwnPropertyDescriptor = (target, p) => {
+    if (p === "arguments" || p === "caller" || p === "prototype")
         return Reflect.getOwnPropertyDescriptor(target, p);
 
     const descriptor = Reflect.getOwnPropertyDescriptor(target[SYM_LAZY_GET](), p);
 
     if (descriptor) Object.defineProperty(target, p, descriptor);
     return descriptor;
+};
+
+const rootHandler: ProxyHandler<any> = {
+    ...baseHandler,
+    get(target, p, receiver) {
+        if (p === SYM_LAZY_CACHED || p === SYM_LAZY_GET)
+            return Reflect.get(target, p, receiver);
+
+        // if we're still in the same tick, it means the lazy was immediately used.
+        // thus, we lazy proxy the get access to make things like destructuring work as expected
+        // meow here will also be a lazy
+        // `const { meow } = findByPropsLazy("meow");`
+        if (target[SYM_LAZY_TICK] === currentTick)
+            return proxyLazy(
+                () => Reflect.get(target[SYM_LAZY_GET](), p, receiver),
+                target[SYM_LAZY_ATTEMPTS],
+                true
+            );
+        const lazyTarget = target[SYM_LAZY_GET]();
+        if (typeof lazyTarget === "object" || typeof lazyTarget === "function") {
+            return Reflect.get(lazyTarget, p, receiver);
+        }
+        throw new Error("proxyLazy called on a primitive value");
+    }
+};
+
+const childHandler: ProxyHandler<any> = {
+    ...baseHandler,
+    get(target, p, receiver) {
+        if (p === SYM_LAZY_CACHED || p === SYM_LAZY_GET)
+            return Reflect.get(target, p, receiver);
+
+        const lazyTarget = target[SYM_LAZY_GET]();
+        if (typeof lazyTarget === "object" || typeof lazyTarget === "function") {
+            return Reflect.get(lazyTarget, p, receiver);
+        }
+        throw new Error("proxyLazy called on a primitive value");
+    }
 };
 
 /**
@@ -86,44 +135,19 @@ handler.getOwnPropertyDescriptor = (target, p) => {
  * @example const mod = proxyLazy(() => findByProps("blah")); console.log(mod.blah);
  */
 export function proxyLazy<T>(factory: () => T, attempts = 5, isChild = false): T {
-    let isSameTick = true;
-    if (!isChild)
-        setTimeout(() => isSameTick = false, 0);
-
     let tries = 0;
-    const proxyDummy = Object.assign(function () { }, {
-        [SYM_LAZY_CACHED]: void 0 as T | undefined,
-        [SYM_LAZY_GET]() {
-            if (!proxyDummy[SYM_LAZY_CACHED] && attempts > tries++) {
-                proxyDummy[SYM_LAZY_CACHED] = factory();
-                if (!proxyDummy[SYM_LAZY_CACHED] && attempts === tries)
-                    console.error("Lazy factory failed:", factory);
-            }
-            return proxyDummy[SYM_LAZY_CACHED];
+    const proxyDummy: any = function () { };
+    proxyDummy[SYM_LAZY_CACHED] = void 0 as T | undefined;
+    proxyDummy[SYM_LAZY_ATTEMPTS] = attempts;
+    proxyDummy[SYM_LAZY_TICK] = isChild ? -1 : getCurrentTick();
+    proxyDummy[SYM_LAZY_GET] = () => {
+        if (!proxyDummy[SYM_LAZY_CACHED] && attempts > tries++) {
+            proxyDummy[SYM_LAZY_CACHED] = factory();
+            if (!proxyDummy[SYM_LAZY_CACHED] && attempts === tries)
+                console.error("Lazy factory failed:", factory);
         }
-    });
+        return proxyDummy[SYM_LAZY_CACHED];
+    };
 
-    return new Proxy(proxyDummy, {
-        ...handler,
-        get(target, p, receiver) {
-            if (p === SYM_LAZY_CACHED || p === SYM_LAZY_GET)
-                return Reflect.get(target, p, receiver);
-
-            // if we're still in the same tick, it means the lazy was immediately used.
-            // thus, we lazy proxy the get access to make things like destructuring work as expected
-            // meow here will also be a lazy
-            // `const { meow } = findByPropsLazy("meow");`
-            if (!isChild && isSameTick)
-                return proxyLazy(
-                    () => Reflect.get(target[SYM_LAZY_GET](), p, receiver),
-                    attempts,
-                    true
-                );
-            const lazyTarget = target[SYM_LAZY_GET]();
-            if (typeof lazyTarget === "object" || typeof lazyTarget === "function") {
-                return Reflect.get(lazyTarget, p, receiver);
-            }
-            throw new Error("proxyLazy called on a primitive value");
-        }
-    }) as any;
+    return new Proxy(proxyDummy, isChild ? childHandler : rootHandler) as any;
 }

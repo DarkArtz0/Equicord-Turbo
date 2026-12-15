@@ -1,13 +1,86 @@
-# [<img src="https://equicord.org/assets/favicon.png" width="40" align="left" alt="Equicord">](https://github.com/Equicord/Equicord) Equicord
+# [<img src="https://equicord.org/assets/favicon.png" width="40" align="left" alt="Equicord-Turbo">](https://github.com/DarkArtz0/Equicord-Turbo) Equicord-Turbo
 
-[![Equibop](https://img.shields.io/badge/Equibop-grey?style=flat)](https://github.com/Equicord/Equibop)
-[![Tests](https://github.com/Equicord/Equicord/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/Equicord/Equicord/actions/workflows/test.yml)
-[![Discord](https://img.shields.io/discord/1173279886065029291.svg?color=768AD4&label=Discord&logo=discord&logoColor=white)](https://equicord.org/discord)
+[![Tests](https://github.com/DarkArtz0/Equicord-Turbo/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/DarkArtz0/Equicord-Turbo/actions/workflows/test.yml)
+[![Release](https://github.com/DarkArtz0/Equicord-Turbo/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/DarkArtz0/Equicord-Turbo/actions/workflows/build.yml)
+[![Upstream Equicord](https://img.shields.io/badge/Upstream-Equicord-5865F2?style=flat)](https://github.com/Equicord/Equicord)
+
+**Equicord-Turbo** is a performance-engineered fork of [Equicord](https://github.com/Equicord/Equicord) (and [Vencord](https://github.com/Vendicated/Vencord)) focused on faster startup, lower memory & GPU usage, zero-overhead UI render hooks, and preserved Standalone & Git autoupdates.
+
+---
+
+## Key Performance Overhauls
+
+### Core Engine & Webpack Patcher (`src/webpack/`, `src/utils/`, `src/shared/`, `src/api/`)
+- **Compiled Webpack Patch Index ([`turboPatchIndex.ts`](src/webpack/turboPatchIndex.ts), [`patchWebpack.ts`](src/webpack/patchWebpack.ts))**: Pre-extracts safe multi-pattern anchors and build-number bounds to skip non-matching modules without allocating or scanning regexes, batches multi-replacement module evaluations with automatic one-by-one rollback fallback, unwraps factories via `SYM_UNWRAP_FACTORY`, and memoizes `Function.prototype.toString` inside `waitFor` / `byCode` / `findBulk`.
+- **Indexed CSS & Prop Lookups ([`webpack.ts`](src/webpack/webpack.ts))**: Maintains a CSS module index (`registerCssModule`), zero-allocation class matching, specialized 1/2/3-property filters, single-pass `findBulk` extraction, and a cached `libdiscoreGetter`.
+- **Hot Path Utilities ([`intlHash.ts`](src/utils/intlHash.ts), [`lazy.ts`](src/utils/lazy.ts), [`SettingsStore.ts`](src/shared/SettingsStore.ts), [`Settings.ts`](src/api/Settings.ts))**: Memoized `runtimeHashMessageKey` with direct little-endian bit extraction, shared-tick `proxyLazy` cleanup, `WeakMap`-cached nested `SettingsStore` proxies with dot-index prefix dispatch, and stabilized `useSettings(paths)` subscriptions.
+- **UI Render APIs (`src/api/`)**: Pre-sorted cached lists, memoized `ErrorBoundary.wrap` wrappers, and fast empty early-returns across `Badges`, `ChatButtons`, `HeaderBar`, `MemberListDecorators`, `MessageAccessories`, `MessageDecorations`, `MessagePopover`, `NicknameIcons`, `ProfileCollections`, `ProfileSections`, `ServerList`, `Styles`, and `UserArea`.
+
+### Electron Main Process & Build Pipeline (`src/main/`, `scripts/build/`)
+- **Desktop Engine Tuning ([`turboMain.ts`](src/main/turboMain.ts))**: Configures Chromium GPU/rasterization, telemetry suppression, V8 heap limits, background throttling, and spellchecker flags from `EquicordTurbo` settings.
+- **Lower Main-Process I/O ([`settings.ts`](src/main/settings.ts), [`ipcMain.ts`](src/main/ipcMain.ts), [`csp/index.ts`](src/main/csp/index.ts), [`persistAfterDiscordUpdates.ts`](src/main/persistAfterDiscordUpdates.ts))**: 150ms debounced atomic `.tmp` settings writes with exit flush, pre-warmed memory cache for `renderer.js`/`renderer.css`, static pre-grouped CSP policies with fast resource-type skipping, and a direct `EventEmitter.emit` wrapper replacing runtime `Proxy` overhead.
+- **Lean Standalone Bundles ([`common.mjs`](scripts/build/common.mjs), [`build.mjs`](scripts/build/build.mjs))**: Parallelized multi-target builds, minified `?managed` CSS, tree-shaking with `debugger` stripping, and sourcemap removal in standalone release ASAR packages.
+
+---
+
+## Built-in `EquicordTurbo` Plugin (Customizable)
+
+`EquicordTurbo` (`src/equicordplugins/equicordTurbo/`) is **enabled by default** with safe optimizations active out of the box and opens in **Settings -> Plugins -> EquicordTurbo** with a live telemetry panel (`FPS`, DOM nodes, JS heap, prefilter skip rate, Flux drops) and one-click presets:
+
+- **Presets**: `Balanced (Default)`, `Low Memory`, `Ultra Extreme`, and `Reset Defaults`
+- **Rendering & GPU**: `asyncImageDecoding`, `cssContainment`, `pauseAnimationsOnBlur` (+ delay slider), optional `disableBackdropBlur`, `disableBoxShadows`, `reduceMotionEverywhere`, `disableProfileEffects`, `disableAnimatedEmojis`
+- **Events & Flux Throttling**: `blockTelemetryEvents`, `typingThrottleMode` (`off`, `otherChannels`, `throttleAll`, `disableAll` + interval), optional `throttlePresenceUpdates` & `throttleVoiceStateUpdates`
+- **Memory & Idle**: `trimBackgroundMedia` (+ idle minutes slider) and instant **Trim Memory Now** button
+- **Desktop Chromium Flags (Desktop only, restart required)**: `gpuRasterization`, `aggressiveGpuFlags`, `disableChromiumTelemetry`, `chromiumBackgroundThrottling`, `disableSpellchecker`, `v8HeapLimitMb`
+
+---
+
+## Verified Benchmarks & Build Footprint
+
+Measured locally on `main` (`pnpm tsx scripts/benchmarkTurbo.mjs` & `pnpm buildStandalone`):
+
+| Metric | Baseline / Naive | Equicord-Turbo | Speedup / Change |
+| --- | ---: | ---: | ---: |
+| Webpack patch matching (628 patches x 10k modules) | 321.57 ms | 43.19 ms | **7.45x faster** |
+| Batched multi-replacement eval (300 x 4) | 3.25 ms | 1.30 ms | **2.50x faster** |
+| `waitFor` single-pass dispatch (2k modules x 30 subs) | 96.97 ms | 46.81 ms | **2.07x faster** |
+| `findCssClasses` indexed lookup (100 x 3k modules) | 75.26 ms | 20.09 ms | **3.75x faster** |
+| `proxyLazy` instantiation (1,500 proxies) | 3.24 ms | 2.32 ms | **1.40x faster** |
+| `SettingsStore` nested reads (100k reads) | 66.46 ms | 39.33 ms | **1.69x faster** |
+| `runtimeHashMessageKey` (20k hashes) | 131.04 ms | 1.85 ms | **70.83x faster** |
+| `pnpm buildStandalone` wall time | 4.921 s | 2.317 s | **2.12x faster (-52.9%)** |
+| `dist/desktop.asar` | 17,733,270 B | 3,879,710 B | **-78.1% (-13.85 MB)** |
+| `dist/equibop.asar` | 17,719,635 B | 3,876,302 B | **-78.1% (-13.84 MB)** |
+
+---
+
+## Autoupdates & Upstream Equicord Sync
+
+- **Standalone HTTP & Git Autoupdates Preserved**: `package.json` points update checks and standalone release downloads at [`DarkArtz0/Equicord-Turbo`](https://github.com/DarkArtz0/Equicord-Turbo), with an explicit asset guard in [`src/main/updater/http.ts`](src/main/updater/http.ts).
+- **Automated Release Publishing ([`.github/workflows/build.yml`](.github/workflows/build.yml))**: Builds standalone ASARs, extensions, and userscripts on `main` (and `workflow_dispatch` / `workflow_call`) and updates the `latest` release automatically.
+- **Daily Upstream Sync ([`.github/workflows/sync-upstream.yml`](.github/workflows/sync-upstream.yml))**: Automatically merges `Equicord/Equicord@main` daily at `06:00 UTC` (or manually), runs `buildStandalone`, `testTsc`, `lint:intl`, `lint:patches`, and `generatePluginJson`, pushes `main` and triggers release publishing on success, or opens/updates an `upstream-sync` issue if a merge conflict needs manual resolution.
+
+## Building & Running Locally
+
+```bash
+pnpm install --frozen-lockfile
+pnpm buildStandalone
+```
+
+To verify equivalence and run the V8 microbenchmarks locally:
+
+```bash
+pnpm tsx scripts/benchmarkTurbo.mjs
+```
+
+---
+
+## Upstream Equicord
 
 Equicord is a fork of [Vencord](https://github.com/Vendicated/Vencord).
 
 > [!NOTE]
-> Equicord is being rewritten for Discord Phoenix and will replace this codebase. Updates are posted first in our [Discord](https://discord.com/channels/1173279886065029291/1173361092198662164), then on [equicord.org/news](https://equicord.org/news).
+> Equicord is being rewritten for Discord Phoenix and will replace this codebase. Updates are posted first in Equicord's [Discord](https://discord.com/channels/1173279886065029291/1173361092198662164), then on [equicord.org/news](https://equicord.org/news).
 
 ![Equicord settings](https://equicord.org/assets/home/settings.webp)
 

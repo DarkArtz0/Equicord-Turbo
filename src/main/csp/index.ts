@@ -122,26 +122,62 @@ export const CspPolicies: PolicyMap = {
 };
 
 const findHeader = (headers: PolicyMap, headerName: Lowercase<string>) => {
-    return Object.keys(headers).find(h => h.toLowerCase() === headerName);
+    for (const h in headers) {
+        if (h.toLowerCase() === headerName) return h;
+    }
+    return undefined;
 };
+
+let groupedPolicyKeyCount = -1;
+let groupedStaticPolicies = new Map<string, string[]>();
+
+function getGroupedStaticPolicies() {
+    const keys = Object.keys(CspPolicies);
+    if (keys.length === groupedPolicyKeyCount) return groupedStaticPolicies;
+
+    const grouped = new Map<string, string[]>();
+    for (let i = 0; i < keys.length; i++) {
+        const host = keys[i];
+        const directives = CspPolicies[host];
+        for (let j = 0; j < directives.length; j++) {
+            const directive = directives[j];
+            let list = grouped.get(directive);
+            if (!list) {
+                list = [];
+                grouped.set(directive, list);
+            }
+            list.push(host);
+        }
+    }
+
+    groupedStaticPolicies = grouped;
+    groupedPolicyKeyCount = keys.length;
+    return grouped;
+}
 
 const parsePolicy = (policy: string): PolicyMap => {
     const result: PolicyMap = {};
-    policy.split(";").forEach(directive => {
-        const [directiveKey, ...directiveValue] = directive.trim().split(/\s+/g);
+    const parts = policy.split(";");
+    for (let i = 0; i < parts.length; i++) {
+        const [directiveKey, ...directiveValue] = parts[i].trim().split(/\s+/g);
         if (directiveKey && !Object.prototype.hasOwnProperty.call(result, directiveKey)) {
             result[directiveKey] = directiveValue;
         }
-    });
+    }
 
     return result;
 };
 
-const stringifyPolicy = (policy: PolicyMap): string =>
-    Object.entries(policy)
-        .filter(([, values]) => values?.length)
-        .map(directive => directive.flat().join(" "))
-        .join("; ");
+const stringifyPolicy = (policy: PolicyMap): string => {
+    const parts: string[] = [];
+    for (const directive in policy) {
+        const values = policy[directive];
+        if (values?.length) {
+            parts.push(`${directive} ${values.join(" ")}`);
+        }
+    }
+    return parts.join("; ");
+};
 
 const patchCsp = (headers: PolicyMap) => {
     const reportOnlyHeader = findHeader(headers, "content-security-policy-report-only");
@@ -174,10 +210,8 @@ const patchCsp = (headers: PolicyMap) => {
             }
         }
 
-        for (const [host, directives] of Object.entries(CspPolicies)) {
-            for (const directive of directives) {
-                pushDirective(directive, host);
-            }
+        for (const [directive, hosts] of getGroupedStaticPolicies()) {
+            pushDirective(directive, ...hosts);
         }
 
         headers[header] = [stringifyPolicy(csp)];
@@ -207,8 +241,14 @@ function migrateThemeLinks() {
 
 export function initCsp() {
     migrateThemeLinks();
+    getGroupedStaticPolicies();
 
     session.defaultSession.webRequest.onHeadersReceived(({ responseHeaders, resourceType, url }, cb) => {
+        if (resourceType !== "mainFrame" && resourceType !== "stylesheet" && url !== DESKTOP_MONACO_EDITOR_URL) {
+            cb({ cancel: false });
+            return;
+        }
+
         if (responseHeaders) {
             if (url === DESKTOP_MONACO_EDITOR_URL) {
                 const header = findHeader(responseHeaders, "content-type") ?? "content-type";

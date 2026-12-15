@@ -58,6 +58,11 @@ export type MessagePopoverButtonData = {
 };
 
 export const MessagePopoverButtonMap = new Map<string, MessagePopoverButtonData>();
+let cachedPopoverEntries: Array<[string, MessagePopoverButtonData]> = [];
+
+function rebuildPopoverEntries() {
+    cachedPopoverEntries = Array.from(MessagePopoverButtonMap.entries());
+}
 
 /**
  * The icon argument is used only for Settings UI. Your render function must still return an icon,
@@ -69,10 +74,13 @@ export function addMessagePopoverButton(
     icon: IconComponent
 ) {
     MessagePopoverButtonMap.set(identifier, { render, icon });
+    rebuildPopoverEntries();
 }
 
 export function removeMessagePopoverButton(identifier: string) {
-    MessagePopoverButtonMap.delete(identifier);
+    if (MessagePopoverButtonMap.delete(identifier)) {
+        rebuildPopoverEntries();
+    }
 }
 
 interface PopoverProps {
@@ -88,15 +96,21 @@ function PopoverButton({ Component, message, render }: PopoverProps & { render: 
 function VencordPopoverButtons({ Component, message }: PopoverProps) {
     const { messagePopoverButtons } = useSettings(["uiElements.messagePopoverButtons.*"]).uiElements;
 
-    const elements = Array.from(MessagePopoverButtonMap.entries())
-        .filter(([key]) => messagePopoverButtons[key]?.enabled !== false)
-        .map(([key, { render }]) => (
+    if (cachedPopoverEntries.length === 0) return null;
+
+    const elements: ReactElement[] = [];
+    for (let i = 0; i < cachedPopoverEntries.length; i++) {
+        const [key, { render }] = cachedPopoverEntries[i];
+        if (messagePopoverButtons[key]?.enabled === false) continue;
+
+        elements.push(
             <ErrorBoundary key={key} noop message={`Failed to render message popover button ${key}`}>
                 <PopoverButton Component={Component} message={message} render={render} />
             </ErrorBoundary>
-        ));
+        );
+    }
 
-    return <>{elements}</>;
+    return elements.length > 0 ? <>{elements}</> : null;
 }
 
 function OverflowArrow({ direction, onClick }: { direction: "left" | "right", onClick(): void; }) {
@@ -161,5 +175,6 @@ export function _buildPopoverElements(
     Component: React.ComponentType<MessagePopoverButtonItem>,
     message: Message
 ) {
+    if (cachedPopoverEntries.length === 0) return null;
     return <VencordPopoverButtons Component={Component} message={message} />;
 }

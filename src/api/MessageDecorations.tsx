@@ -49,24 +49,31 @@ export interface MessageDecorationProps {
 export type MessageDecorationFactory = (props: MessageDecorationProps) => JSX.Element | null;
 
 export const decorationsFactories = new Map<string, MessageDecorationFactory>();
+let cachedDecorationEntries: Array<[string, MessageDecorationFactory]> = [];
+
+function rebuildDecorationEntries() {
+    cachedDecorationEntries = Array.from(decorationsFactories.entries());
+}
 
 export function addMessageDecoration(identifier: string, decoration: MessageDecorationFactory) {
     decorationsFactories.set(identifier, decoration);
+    rebuildDecorationEntries();
 }
 
 export function removeMessageDecoration(identifier: string) {
-    decorationsFactories.delete(identifier);
+    if (decorationsFactories.delete(identifier)) {
+        rebuildDecorationEntries();
+    }
 }
 
-export function __addDecorationsToMessage(props: MessageDecorationProps): JSX.Element {
-    const decorations = Array.from(
-        decorationsFactories.entries(),
-        ([key, Decoration]) => (
-            <ErrorBoundary noop message={`Failed to render ${key} Message Decoration`} key={key}>
-                <Decoration {...props} />
-            </ErrorBoundary>
-        )
-    );
+export function __addDecorationsToMessage(props: MessageDecorationProps): JSX.Element | null {
+    if (cachedDecorationEntries.length === 0) return null;
+
+    const decorations = cachedDecorationEntries.map(([key, Decoration]) => (
+        <ErrorBoundary noop message={`Failed to render ${key} Message Decoration`} key={key}>
+            <Decoration {...props} />
+        </ErrorBoundary>
+    ));
 
     return (
         <div className="vc-message-decorations-wrapper">

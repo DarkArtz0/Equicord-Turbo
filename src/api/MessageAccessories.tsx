@@ -26,6 +26,8 @@ export type MessageAccessory = {
     position?: number;
 };
 
+const logger = new Logger("MessageAccessories");
+
 export const accessories = new Map<string, MessageAccessory>();
 
 export function addMessageAccessory(
@@ -47,6 +49,8 @@ export function _modifyAccessories(
     elements: JSX.Element[],
     props: Record<string, any>
 ) {
+    if (accessories.size === 0) return elements;
+
     try {
         for (const [key, accessory] of accessories.entries()) {
             const res = (
@@ -68,7 +72,7 @@ export function _modifyAccessories(
 
         return elements;
     } catch (e) {
-        new Logger("MessageAccessories").error("Failed to modify message accessories", e);
+        logger.error("Failed to modify message accessories", e);
         return elements;
     }
 }

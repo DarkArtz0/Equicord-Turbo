@@ -19,22 +19,33 @@ export interface NicknameIcon {
     factory: NicknameIconFactory;
 }
 
+type NicknameIconEntry = [string, NicknameIcon];
+
 const nicknameIcons = new Map<string, NicknameIcon>();
 const logger = new Logger("NicknameIcons");
+let sortedNicknameIcons: NicknameIconEntry[] = [];
+
+function rebuildSortedNicknameIcons() {
+    sortedNicknameIcons = Array.from(nicknameIcons).sort((a, b) => b[1].priority - a[1].priority);
+}
 
 export function addNicknameIcon(id: string, factory: NicknameIconFactory, priority = 0) {
-    return nicknameIcons.set(id, {
+    nicknameIcons.set(id, {
         priority,
         factory: ErrorBoundary.wrap(factory, { noop: true, onError: error => logger.error(`Failed to render ${id}`, error) })
     });
+    rebuildSortedNicknameIcons();
+    return nicknameIcons;
 }
 
 export function removeNicknameIcon(id: string) {
-    return nicknameIcons.delete(id);
+    const deleted = nicknameIcons.delete(id);
+    if (deleted) rebuildSortedNicknameIcons();
+    return deleted;
 }
 
 export function _renderIcons(props: NicknameIconProps) {
-    return Array.from(nicknameIcons)
-        .sort((a, b) => b[1].priority - a[1].priority)
-        .map(([id, { factory: NicknameIcon }]) => <NicknameIcon key={id} {...props} />);
+    if (sortedNicknameIcons.length === 0) return null;
+
+    return sortedNicknameIcons.map(([id, { factory: NicknameIcon }]) => <NicknameIcon key={id} {...props} />);
 }

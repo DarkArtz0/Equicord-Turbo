@@ -21,6 +21,11 @@ export interface ProfileCollectionData {
 
 const profileCollections = new Map<string, ProfileCollectionData>();
 const profileCollectionListeners = new Set<() => void>();
+let sortedCollections: Array<[string, ProfileCollectionData]> = [];
+
+function rebuildSortedCollections() {
+    sortedCollections = Array.from(profileCollections).sort(([, a], [, b]) => b.priority - a.priority);
+}
 
 /**
  * Adds a collection to the user profile panel.
@@ -36,6 +41,7 @@ const profileCollectionListeners = new Set<() => void>();
  */
 export function addProfileCollection(id: string, render: ProfileCollectionFactory, priority = 0) {
     profileCollections.set(id, { render, priority });
+    rebuildSortedCollections();
     profileCollectionListeners.forEach(listener => listener());
 }
 
@@ -45,8 +51,10 @@ export function addProfileCollection(id: string, render: ProfileCollectionFactor
  * @param id - The identifier used when adding the collection
  */
 export function removeProfileCollection(id: string) {
-    profileCollections.delete(id);
-    profileCollectionListeners.forEach(listener => listener());
+    if (profileCollections.delete(id)) {
+        rebuildSortedCollections();
+        profileCollectionListeners.forEach(listener => listener());
+    }
 }
 
 function ProfileCollections({ props }: { props: any; }) {
@@ -58,13 +66,13 @@ function ProfileCollections({ props }: { props: any; }) {
         return () => { profileCollectionListeners.delete(listener); };
     }, []);
 
-    return Array.from(profileCollections)
-        .sort(([, a], [, b]) => b.priority - a.priority)
-        .map(([id, { render: Collection }]) => (
-            <ErrorBoundary noop key={id} onError={e => logger.error(`Failed to render profile collection: ${id}`, e.error)}>
-                <Collection {...props} user={props.user ?? props.currentUser} />
-            </ErrorBoundary>
-        ));
+    if (sortedCollections.length === 0) return null;
+
+    return sortedCollections.map(([id, { render: Collection }]) => (
+        <ErrorBoundary noop key={id} onError={e => logger.error(`Failed to render profile collection: ${id}`, e.error)}>
+            <Collection {...props} user={props.user ?? props.currentUser} />
+        </ErrorBoundary>
+    ));
 }
 
 /** @internal Injected by ProfileCollectionAPI patch (do NOT call directly) */

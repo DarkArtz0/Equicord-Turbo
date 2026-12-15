@@ -3,10 +3,12 @@ on:
     push:
         branches:
             - main
+    workflow_dispatch:
+    workflow_call:
 
 env:
     FORCE_COLOR: true
-    GITHUB_TOKEN: ${{ secrets.ETOKEN }}
+    GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     REPO: Equicord/Equibored
     USERNAME: GitHub-Actions
 
@@ -60,16 +62,23 @@ jobs:
                   done
 
                   find release -size 0 -delete
-                  rm release/package.json
-                  rm release/*.map
+                  rm -f release/package.json
+                  rm -f release/*.map
 
             - name: Upload Equicord Stable
-              if: ${{ vars.ACT == 'false' }}
+              if: ${{ !env.ACT }}
               run: |
-                  gh release upload latest --clobber dist/release/*
+                  if gh release view latest >/dev/null 2>&1; then
+                      gh release upload latest --clobber dist/release/*
+                  else
+                      gh release create latest dist/release/* \
+                          --title "Latest" \
+                          --notes "Automated Equicord-Turbo standalone release for autoupdates." \
+                          --target "${GITHUB_SHA}"
+                  fi
 
             - name: Upload Plugin JSONs to Equibored repo
-              if: github.repository == 'Equicord/Equicord' && vars.ACT == 'false'
+              if: github.repository == 'Equicord/Equicord' && !env.ACT
               run: |
                   git config --global user.name "GitHub-Actions"
                   git config --global user.email actions@github.com

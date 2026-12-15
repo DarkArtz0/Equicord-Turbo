@@ -94,26 +94,38 @@ export type ChatBarButtonData = {
  */
 export const ChatBarButtonMap = new Map<string, ChatBarButtonData>();
 const logger = new Logger("ChatButtons");
+let cachedChatBarButtons: Array<[string, ChatBarButtonData]> = [];
+
+function rebuildChatBarButtons() {
+    cachedChatBarButtons = Array.from(ChatBarButtonMap.entries());
+}
 
 function VencordChatBarButtons(props: ChatBarProps) {
     const { chatBarButtons } = useSettings(["uiElements.chatBarButtons.*"]).uiElements;
 
+    if (cachedChatBarButtons.length === 0) return null;
+
     const { analyticsName } = props.type;
-    return (
-        <>
-            {Array.from(ChatBarButtonMap)
-                .filter(([key]) => chatBarButtons[key]?.enabled !== false)
-                .map(([key, { render: Button }]) => (
-                    <ErrorBoundary noop key={key} onError={e => logger.error(`Failed to render ${key}`, e.error)}>
-                        <Button {...props} isMainChat={analyticsName === "normal"} isAnyChat={["normal", "sidebar"].includes(analyticsName)} />
-                    </ErrorBoundary>
-                ))}
-        </>
-    );
+    const isMainChat = analyticsName === "normal";
+    const isAnyChat = isMainChat || analyticsName === "sidebar";
+
+    const elements: JSX.Element[] = [];
+    for (let i = 0; i < cachedChatBarButtons.length; i++) {
+        const [key, { render: Button }] = cachedChatBarButtons[i];
+        if (chatBarButtons[key]?.enabled === false) continue;
+
+        elements.push(
+            <ErrorBoundary noop key={key} onError={e => logger.error(`Failed to render ${key}`, e.error)}>
+                <Button {...props} isMainChat={isMainChat} isAnyChat={isAnyChat} />
+            </ErrorBoundary>
+        );
+    }
+
+    return elements.length > 0 ? <>{elements}</> : null;
 }
 
 export function _injectButtons(buttons: ReactNode[], props: ChatBarProps) {
-    if (props.disabled || buttons.length === 0) return;
+    if (props.disabled || buttons.length === 0 || cachedChatBarButtons.length === 0) return;
 
     buttons.unshift(<VencordChatBarButtons key="vencord-chat-buttons" {...props} />);
 }
@@ -122,8 +134,16 @@ export function _injectButtons(buttons: ReactNode[], props: ChatBarProps) {
  * The icon argument is used only for Settings UI. Your render function must still render an icon,
  * and it can be different from this one.
  */
-export const addChatBarButton = (id: string, render: ChatBarButtonFactory, icon: IconComponent) => ChatBarButtonMap.set(id, { render, icon });
-export const removeChatBarButton = (id: string) => ChatBarButtonMap.delete(id);
+export const addChatBarButton = (id: string, render: ChatBarButtonFactory, icon: IconComponent) => {
+    ChatBarButtonMap.set(id, { render, icon });
+    rebuildChatBarButtons();
+    return ChatBarButtonMap;
+};
+export const removeChatBarButton = (id: string) => {
+    const deleted = ChatBarButtonMap.delete(id);
+    if (deleted) rebuildChatBarButtons();
+    return deleted;
+};
 
 export interface ChatBarButtonProps {
     children: ReactNode;
@@ -163,8 +183,7 @@ export const ChatBarButton = ErrorBoundary.wrap((props: ChatBarButtonProps) => {
 addContextMenuPatch("textarea-context", (children, args) => {
     const { chatBarButtons } = useSettings(["uiElements.chatBarButtons.*"]).uiElements;
 
-    const buttons = Array.from(ChatBarButtonMap.entries());
-    if (!buttons.length) return;
+    if (cachedChatBarButtons.length === 0) return;
 
     const group = findGroupChildrenByChildId("submit-button", children);
     if (!group) return;
@@ -174,7 +193,7 @@ addContextMenuPatch("textarea-context", (children, args) => {
 
     group.splice(idx, 0,
         <Menu.MenuItem id="vc-chat-buttons" key="vencord-chat-buttons" label="Vencord Buttons">
-            {buttons.map(([id]) => (
+            {cachedChatBarButtons.map(([id]) => (
                 <Menu.MenuCheckboxItem
                     label={id}
                     key={id}
@@ -204,17 +223,29 @@ export interface ChatBarButtonWrapperData {
  * Wrappers are applied in ascending priority order (lower number = outermost wrapper).
  */
 export const ChatBarButtonWrappers = new Map<string, ChatBarButtonWrapperData>();
+let sortedWrappers: ChatBarButtonWrapperData[] = [];
 
-export const addChatBarButtonWrapper = (id: string, wrapper: ChatBarButtonWrapper, priority: number = 0) => ChatBarButtonWrappers.set(id, { wrapper, priority });
-export const removeChatBarButtonWrapper = (id: string) => ChatBarButtonWrappers.delete(id);
+function rebuildSortedWrappers() {
+    sortedWrappers = Array.from(ChatBarButtonWrappers.values()).sort((a, b) => a.priority - b.priority);
+}
+
+export const addChatBarButtonWrapper = (id: string, wrapper: ChatBarButtonWrapper, priority: number = 0) => {
+    ChatBarButtonWrappers.set(id, { wrapper, priority });
+    rebuildSortedWrappers();
+    return ChatBarButtonWrappers;
+};
+export const removeChatBarButtonWrapper = (id: string) => {
+    const deleted = ChatBarButtonWrappers.delete(id);
+    if (deleted) rebuildSortedWrappers();
+    return deleted;
+};
 
 export function _wrapButtons(buttons: ReactNode) {
-    const sorted = [...ChatBarButtonWrappers.values()]
-        .sort((a, b) => a.priority - b.priority);
+    if (sortedWrappers.length === 0) return buttons;
 
     let wrapped = buttons;
-    for (const { wrapper } of sorted) {
-        wrapped = wrapper(wrapped);
+    for (let i = 0; i < sortedWrappers.length; i++) {
+        wrapped = sortedWrappers[i].wrapper(wrapped);
     }
     return <ErrorBoundary fallback={() => <>{buttons}</>}>{wrapped}</ErrorBoundary>;
 }

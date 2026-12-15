@@ -3,15 +3,15 @@
     "version": "1.15.22.1",
     "private": "true",
     "description": "The other cutest Discord client mod",
-    "homepage": "https://github.com/Equicord/Equicord#readme",
+    "homepage": "https://github.com/DarkArtz0/Equicord-Turbo#readme",
     "bugs": {
-        "url": "https://github.com/Equicord/Equicord/issues"
+        "url": "https://github.com/DarkArtz0/Equicord-Turbo/issues"
     },
     "license": "GPL-3.0-or-later",
     "author": "Equicord",
     "repository": {
         "type": "git",
-        "url": "git+https://github.com/Equicord/Equicord.git"
+        "url": "git+https://github.com/DarkArtz0/Equicord-Turbo.git"
     },
     "scripts": {
         "build": "node --require=./scripts/suppressExperimentalWarnings.js scripts/build/build.mjs",

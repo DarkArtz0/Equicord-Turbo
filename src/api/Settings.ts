@@ -225,29 +225,36 @@ export const Settings = SettingsStore.store;
 // TODO: Representing paths as essentially "string[].join('.')" wont allow dots in paths, change to "paths?: string[][]" later
 export function useSettings(paths?: UseSettings<Settings>[]) {
     const [, forceUpdate] = useReducer(() => ({}), {});
+    const pathsKey = paths ? paths.join("\0") : null;
 
     useEffect(() => {
-        if (paths) {
-            paths.forEach(p => {
+        if (pathsKey !== null) {
+            if (pathsKey === "") return;
+            const pathList = pathsKey.split("\0");
+            for (let i = 0; i < pathList.length; i++) {
+                const p = pathList[i];
                 if (p.endsWith(".*")) {
                     SettingsStore.addPrefixChangeListener(p.slice(0, -2), forceUpdate);
                 } else {
                     SettingsStore.addChangeListener(p, forceUpdate);
                 }
-            });
+            }
 
-            return () => paths.forEach(p => {
-                if (p.endsWith(".*")) {
-                    SettingsStore.removePrefixChangeListener(p.slice(0, -2), forceUpdate);
-                } else {
-                    SettingsStore.removeChangeListener(p, forceUpdate);
+            return () => {
+                for (let i = 0; i < pathList.length; i++) {
+                    const p = pathList[i];
+                    if (p.endsWith(".*")) {
+                        SettingsStore.removePrefixChangeListener(p.slice(0, -2), forceUpdate);
+                    } else {
+                        SettingsStore.removeChangeListener(p, forceUpdate);
+                    }
                 }
-            });
+            };
         } else {
             SettingsStore.addGlobalChangeListener(forceUpdate);
             return () => SettingsStore.removeGlobalChangeListener(forceUpdate);
         }
-    }, [paths]);
+    }, [pathsKey]);
 
     return SettingsStore.store;
 }

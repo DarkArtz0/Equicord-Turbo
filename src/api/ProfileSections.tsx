@@ -20,6 +20,11 @@ export interface ProfileSectionData {
 
 const profileSections = new Map<string, ProfileSectionData>();
 const profileSectionListeners = new Set<() => void>();
+let sortedSections: Array<[string, ProfileSectionData]> = [];
+
+function rebuildSortedSections() {
+    sortedSections = Array.from(profileSections).sort(([, a], [, b]) => b.priority - a.priority);
+}
 
 /**
  * Adds a section to the user profile panel near the 'Member Since' area.
@@ -36,6 +41,7 @@ const profileSectionListeners = new Set<() => void>();
  */
 export function addProfileSection(id: string, render: ProfileSectionFactory, priority = 0) {
     profileSections.set(id, { render, priority });
+    rebuildSortedSections();
     profileSectionListeners.forEach(listener => listener());
 }
 
@@ -45,8 +51,10 @@ export function addProfileSection(id: string, render: ProfileSectionFactory, pri
  * @param id - The identifier used when adding the section
  */
 export function removeProfileSection(id: string) {
-    profileSections.delete(id);
-    profileSectionListeners.forEach(listener => listener());
+    if (profileSections.delete(id)) {
+        rebuildSortedSections();
+        profileSectionListeners.forEach(listener => listener());
+    }
 }
 
 function ProfileSections({ userId, isSideBar }: { userId: string; isSideBar: boolean; }) {
@@ -58,13 +66,13 @@ function ProfileSections({ userId, isSideBar }: { userId: string; isSideBar: boo
         return () => { profileSectionListeners.delete(listener); };
     }, []);
 
-    return Array.from(profileSections)
-        .sort(([, a], [, b]) => b.priority - a.priority)
-        .map(([id, { render: Section }]) => (
-            <ErrorBoundary noop key={id} onError={e => logger.error(`Failed to render profile section: ${id}`, e.error)}>
-                <Section userId={userId} isSideBar={isSideBar} />
-            </ErrorBoundary>
-        ));
+    if (sortedSections.length === 0) return null;
+
+    return sortedSections.map(([id, { render: Section }]) => (
+        <ErrorBoundary noop key={id} onError={e => logger.error(`Failed to render profile section: ${id}`, e.error)}>
+            <Section userId={userId} isSideBar={isSideBar} />
+        </ErrorBoundary>
+    ));
 }
 
 /** @internal Injected by ProfileSectionsAPI patch (do NOT call directly) */

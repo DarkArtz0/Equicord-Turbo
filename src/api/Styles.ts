@@ -187,6 +187,11 @@ export const setStyleClassNames = (name: string, classNames: Record<string, stri
 export const compileStyle = (style: Style) => {
     if (!style.dom) throw new Error("Style has no DOM element");
 
+    if (!style.source.includes("[--")) {
+        style.dom.textContent = style.source;
+        return;
+    }
+
     style.dom.textContent = style.source
         .replace(/\[--(\w+)\]/g, (match, name) => {
             const className = style.classNames[name];

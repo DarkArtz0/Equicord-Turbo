@@ -97,13 +97,24 @@ export interface DirectoryBadge {
 }
 
 const Badges = new Set<ProfileBadge>();
+const wrappedBadgeComponents = new WeakMap<ComponentType<any>, ComponentType<any>>();
+
+function getWrappedBadgeComponent(component?: ComponentType<any>) {
+    if (!component) return undefined;
+    let wrapped = wrappedBadgeComponents.get(component);
+    if (!wrapped) {
+        wrapped = ErrorBoundary.wrap(component, { noop: true });
+        wrappedBadgeComponents.set(component, wrapped);
+    }
+    return wrapped;
+}
 
 /**
  * Register a new badge with the Badges API
  * @param badge The badge to register
  */
 export function addProfileBadge(badge: ProfileBadge) {
-    badge.component &&= ErrorBoundary.wrap(badge.component, { noop: true });
+    badge.component &&= getWrappedBadgeComponent(badge.component);
     Badges.add(badge);
 }
 
@@ -127,12 +138,14 @@ export function _getBadges(args: BadgeUserArgs) {
         }
 
         const b = badge.getBadges
-            ? badge.getBadges(args).map(badge => ({
+            ? badge.getBadges(args).map(inner => ({
                 ...args,
-                ...badge,
-                component: badge.component && ErrorBoundary.wrap(badge.component, { noop: true })
+                ...inner,
+                component: getWrappedBadgeComponent(inner.component)
             }))
             : [{ ...args, ...badge }];
+
+        if (b.length === 0) continue;
 
         if (badge.position === BadgePosition.START) {
             badges.unshift(...b);
@@ -146,7 +159,7 @@ export function _getBadges(args: BadgeUserArgs) {
     const GlobalBadges = isPluginEnabled(globalBadges.name) ? globalBadges.getGlobalBadges(args.userId) : false;
 
     // do globalbadges first so it shows before the contrib badges but after donor badges
-    if (GlobalBadges) {
+    if (GlobalBadges && GlobalBadges.length > 0) {
         badges.unshift(
             ...GlobalBadges.map(badge => ({
                 ...args,
@@ -155,7 +168,7 @@ export function _getBadges(args: BadgeUserArgs) {
         );
     }
 
-    if (donorBadges) {
+    if (donorBadges && donorBadges.length > 0) {
         badges.unshift(
             ...donorBadges.map(badge => ({
                 ...args,
@@ -164,7 +177,7 @@ export function _getBadges(args: BadgeUserArgs) {
         );
     }
 
-    if (equicordDonorBadges) {
+    if (equicordDonorBadges && equicordDonorBadges.length > 0) {
         badges.unshift(
             ...equicordDonorBadges.map(badge => ({
                 ...args,

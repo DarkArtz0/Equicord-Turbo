@@ -50,29 +50,38 @@ export const UserAreaButton = PanelButton;
 const logger = new Logger("UserArea");
 
 export const buttons = new Map<string, ButtonEntry>();
+let sortedButtons: Array<[string, ButtonEntry]> = [];
+
+function rebuildSortedButtons() {
+    sortedButtons = Array.from(buttons).sort(([, a], [, b]) => a.priority - b.priority);
+}
 
 export function addUserAreaButton(id: string, render: UserAreaButtonFactory, priority = 0) {
     buttons.set(id, { render, priority });
+    rebuildSortedButtons();
 }
 
 export function removeUserAreaButton(id: string) {
-    buttons.delete(id);
+    if (buttons.delete(id)) {
+        rebuildSortedButtons();
+    }
 }
 
 function UserAreaButtons({ props }: { props: UserAreaRenderProps; }) {
+    if (sortedButtons.length === 0) return null;
+
     return (
         <>
-            {Array.from(buttons)
-                .sort(([, a], [, b]) => a.priority - b.priority)
-                .map(([id, { render: Button }]) => (
-                    <ErrorBoundary noop key={id} onError={e => logger.error(`Failed to render ${id}`, e.error)}>
-                        <Button {...props} />
-                    </ErrorBoundary>
-                ))}
+            {sortedButtons.map(([id, { render: Button }]) => (
+                <ErrorBoundary noop key={id} onError={e => logger.error(`Failed to render ${id}`, e.error)}>
+                    <Button {...props} />
+                </ErrorBoundary>
+            ))}
         </>
     );
 }
 
 export function _renderButtons(props: UserAreaRenderProps) {
+    if (sortedButtons.length === 0) return null;
     return [<UserAreaButtons key="vc-user-area-buttons" props={props} />];
 }

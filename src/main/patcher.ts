@@ -22,6 +22,7 @@ import { dirname, join } from "path";
 
 import { RendererSettings } from "./settings";
 import { patchTrayMenu } from "./trayMenu";
+import { applyTurboChromiumFlags, applyTurboWindowOptions, shouldDisableBackgroundOptimization } from "./turboMain";
 import { IS_VANILLA } from "./utils/constants";
 
 console.log("[Equicord] Starting up...");
@@ -42,6 +43,7 @@ app.setAppPath(asarPath);
 if (!IS_VANILLA) {
     const settings = RendererSettings.store;
 
+    applyTurboChromiumFlags();
     patchTrayMenu();
 
     /*
@@ -93,6 +95,7 @@ if (!IS_VANILLA) {
             const isMainWindow = options.title === "Discord";
             options.webPreferences.preload = join(__dirname, "preload.js");
             options.webPreferences.sandbox = false;
+            applyTurboWindowOptions(options);
 
             if (mainWindowFrameless && isMainWindow) {
                 options.frame = false;
@@ -156,7 +159,7 @@ if (!IS_VANILLA) {
     process.env.DATA_DIR = join(app.getPath("userData"), "..", "Equicord");
     if (settings.plugins?.NoTrack?.disableStackDumping !== false) process.env.ELECTRON_ENABLE_STACK_DUMPING = "true";
 
-    if (settings.disableBackgroundOptimization !== false) {
+    if (shouldDisableBackgroundOptimization()) {
         app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
     }
 } else {

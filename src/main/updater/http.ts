@@ -56,7 +56,10 @@ async function fetchUpdate() {
         return false;
 
     const data = await githubGet("/releases/latest");
-    const asset = data.assets.find(a => a.name === ASAR_FILE);
+    const asset = data.assets.find((a: any) => a.name === ASAR_FILE);
+    if (!asset)
+        throw new Error(`Release asset ${ASAR_FILE} not found in latest release of ${gitRemote}`);
+
     PendingUpdate = asset.browser_download_url;
 
     return true;

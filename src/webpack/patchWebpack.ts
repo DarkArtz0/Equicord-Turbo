@@ -14,12 +14,18 @@ import { wrapFactorySource } from "@utils/patches";
 import { Patch, PatchReplacement } from "@utils/types";
 import { WebpackRequire } from "@vencord/discord-types/webpack";
 
+import { findMatchingPatches, turboMatchStats } from "./turboPatchIndex";
 import { AnyModuleFactory, AnyWebpackRequire, MaybePatchedModuleFactory } from "./types";
-import { _blacklistBadModules, _initWebpack, factoryListeners, moduleListeners, waitForSubscriptions, wreq } from "./webpack";
+import { _blacklistBadModules, _initWebpack, factoryListeners, moduleListeners, registerCssModule, runWithToStringCache, waitForSubscriptions, wreq } from "./webpack";
 
+export { turboMatchStats };
 export const patches = [] as Patch[];
 
-export const SYM_ORIGINAL_MODULE_FACTORIES = Symbol("WebpackPatcher.originalModuleFactories");
+declare const _SYM_ORIG_FACTORIES: unique symbol;
+declare const _SYM_UNWRAP_FACTORY: unique symbol;
+
+export const SYM_ORIGINAL_MODULE_FACTORIES: typeof _SYM_ORIG_FACTORIES = Symbol.for("WebpackPatcher.originalModuleFactories") as any;
+export const SYM_UNWRAP_FACTORY: typeof _SYM_UNWRAP_FACTORY = Symbol.for("WebpackPatcher.unwrapFactory") as any;
 export const SYM_IS_PROXIED_FACTORY = Symbol("WebpackPatcher.isProxiedFactory");
 export const SYM_ORIGINAL_FACTORY = Symbol("WebpackPatcher.originalFactory");
 export const SYM_PATCHED_SOURCE = Symbol("WebpackPatcher.patchedSource");
@@ -251,6 +257,10 @@ const moduleFactoryHandler: ProxyHandler<MaybePatchedModuleFactory> = {
             return true;
         }
 
+        if (p === SYM_UNWRAP_FACTORY) {
+            return target[SYM_ORIGINAL_FACTORY] ?? target;
+        }
+
         // If the proxy target is a patched factory, SYM_ORIGINAL_FACTORY will have the original factory. Otherwise the target itself will be it.
         const originalFactory: AnyModuleFactory = target[SYM_ORIGINAL_FACTORY] ?? target;
 
@@ -421,6 +431,8 @@ function runFactoryWithWrap(patchedFactory: MaybePatchedModuleFactory, moduleId:
         return factoryReturn;
     }
 
+    registerCssModule(exports);
+
     for (const callback of moduleListeners) {
         try {
             callback(exports, moduleId);
@@ -429,49 +441,60 @@ function runFactoryWithWrap(patchedFactory: MaybePatchedModuleFactory, moduleId:
         }
     }
 
-    for (const [filter, callback] of waitForSubscriptions) {
-        try {
-            if (filter(exports)) {
-                waitForSubscriptions.delete(filter);
-                callback(exports, moduleId);
-                continue;
-            }
-        } catch (err) {
-            logger.error(
-                "Error while filtering or firing callback for Webpack waitFor subscription:\n", err,
-                "\n\nModule exports:", exports,
-                "\n\nFilter:", filter,
-                "\n\nCallback:", callback
-            );
-        }
-
-        if (typeof exports !== "object") {
-            continue;
-        }
-
-        for (const exportKey in exports) {
-            try {
-                // Some exports might have not been initialized yet due to circular imports, so try catch it.
+    if (waitForSubscriptions.size > 0) {
+        runWithToStringCache(() => {
+            for (const [filter, callback] of waitForSubscriptions) {
                 try {
-                    var exportValue = exports[exportKey];
-                } catch {
-                    continue;
+                    if (filter(exports)) {
+                        waitForSubscriptions.delete(filter);
+                        callback(exports, moduleId);
+                    }
+                } catch (err) {
+                    logger.error(
+                        "Error while filtering or firing callback for Webpack waitFor subscription:\n", err,
+                        "\n\nModule exports:", exports,
+                        "\n\nFilter:", filter,
+                        "\n\nCallback:", callback
+                    );
+                }
+            }
+
+            if (typeof exports === "object" && waitForSubscriptions.size > 0) {
+                const exportValues: any[] = [];
+                for (const exportKey in exports) {
+                    try {
+                        const exportValue = exports[exportKey];
+                        if (exportValue != null) {
+                            exportValues.push(exportValue);
+                        }
+                    } catch {
+                        continue;
+                    }
                 }
 
-                if (exportValue != null && filter(exportValue)) {
-                    waitForSubscriptions.delete(filter);
-                    callback(exportValue, moduleId);
-                    break;
+                if (exportValues.length > 0) {
+                    for (const [filter, callback] of waitForSubscriptions) {
+                        for (let i = 0; i < exportValues.length; i++) {
+                            const exportValue = exportValues[i];
+                            try {
+                                if (filter(exportValue)) {
+                                    waitForSubscriptions.delete(filter);
+                                    callback(exportValue, moduleId);
+                                    break;
+                                }
+                            } catch (err) {
+                                logger.error(
+                                    "Error while filtering or firing callback for Webpack waitFor subscription:\n", err,
+                                    "\n\nExport value:", exports,
+                                    "\n\nFilter:", filter,
+                                    "\n\nCallback:", callback
+                                );
+                            }
+                        }
+                    }
                 }
-            } catch (err) {
-                logger.error(
-                    "Error while filtering or firing callback for Webpack waitFor subscription:\n", err,
-                    "\n\nExport value:", exports,
-                    "\n\nFilter:", filter,
-                    "\n\nCallback:", callback
-                );
             }
-        }
+        });
     }
 
     return factoryReturn;
@@ -485,61 +508,48 @@ function runFactoryWithWrap(patchedFactory: MaybePatchedModuleFactory, moduleId:
  * @returns The patched module factory
  */
 function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory, eager = false): MaybePatchedModuleFactory {
-    const buildNumber = patches.length ? getBuildNumber() : -1;
+    if (patches.length === 0) {
+        return originalFactory;
+    }
+
+    const buildNumber = getBuildNumber();
     const shouldCheckBuildNumber = buildNumber !== -1;
+    const matchResult = findMatchingPatches(patches, originalFactory, buildNumber);
 
-    let originalFactoryCode: string | undefined;
-    let patchedCode = "";
-    let patchedSource = "";
+    if (matchResult === null) {
+        return originalFactory;
+    }
+
+    const patchStartTime = performance.now();
+    const originalFactoryCode = matchResult.code;
+    const matchedPatches = matchResult.matches;
+
+    let patchedCode = wrapFactorySource(originalFactoryCode);
+    let patchedSource = patchedCode;
     let patchedFactory = originalFactory;
-    let patchedBy: Set<string> | undefined;
+    const patchedBy = new Set<string>();
 
-    for (let i = 0; i < patches.length; i++) {
-        const patch = patches[i];
-
-        if (
-            shouldCheckBuildNumber &&
-            ((patch.fromBuild != null && buildNumber < patch.fromBuild) || (patch.toBuild != null && buildNumber > patch.toBuild))
-        ) {
-            patches.splice(i--, 1);
-            continue;
-        }
-
-        originalFactoryCode ??= String(originalFactory);
-        const { find } = patch;
-        if (typeof find !== "string" && find.global) find.lastIndex = 0;
-        const moduleMatches = typeof find === "string"
-            ? originalFactoryCode.includes(find)
-            : find.test(originalFactoryCode);
-
-        if (!moduleMatches) {
-            continue;
-        }
-
-        if (!patchedBy) {
-            patchedBy = new Set();
-            patchedCode = wrapFactorySource(originalFactoryCode);
-            patchedSource = patchedCode;
-        }
-
-        // Save the result from the previous patch so we can restore it in case a patch group fails.
-        const previousPatchedCode = patchedCode;
-        const previousPatchedSource = patchedSource;
-        const previousPatchedFactory = patchedFactory;
-
+    const runOneByOne = (
+        patch: Patch,
+        replacements: PatchReplacement[],
+        previousPatchedCode: string,
+        previousPatchedSource: string,
+        previousPatchedFactory: AnyModuleFactory
+    ) => {
         let shouldRestorePrevious = false;
         let markedAsPatched = false;
 
-        const executePatch = traceFunctionWithResults(`patch by ${patch.plugin}`, (match: string | RegExp, replace: string) => {
-            if (typeof match !== "string" && match.global) {
-                match.lastIndex = 0;
-            }
+        const executePatch = (IS_DEV || IS_REPORTER)
+            ? traceFunctionWithResults(`patch by ${patch.plugin}`, (match: string | RegExp, replace: string) => {
+                if (typeof match !== "string" && match.global) {
+                    match.lastIndex = 0;
+                }
 
-            return patchedCode.replace(match, replace);
-        });
+                return patchedCode.replace(match, replace);
+            })
+            : null;
 
-        // We change all patch.replacement to array in PluginManager
-        for (const replacement of patch.replacement as PatchReplacement[]) {
+        for (const replacement of replacements) {
             if (
                 shouldCheckBuildNumber &&
                 ((replacement.fromBuild != null && buildNumber < replacement.fromBuild) || (replacement.toBuild != null && buildNumber > replacement.toBuild))
@@ -547,13 +557,21 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory, 
                 continue;
             }
 
-            let newPatchedCode: string = "";
+            let newPatchedCode = "";
             try {
-                const [patchResult, totalTime] = executePatch(replacement.match, replacement.replace as string);
-                newPatchedCode = patchResult;
+                if (executePatch !== null) {
+                    const [patchResult, totalTime] = executePatch(replacement.match, replacement.replace as string);
+                    newPatchedCode = patchResult;
 
-                if (IS_REPORTER) {
-                    patchTimings.push([patch.plugin, moduleId, replacement.match, totalTime]);
+                    if (IS_REPORTER) {
+                        patchTimings.push([patch.plugin, moduleId, replacement.match, totalTime]);
+                    }
+                } else {
+                    const { match } = replacement;
+                    if (typeof match !== "string" && match.global) {
+                        match.lastIndex = 0;
+                    }
+                    newPatchedCode = patchedCode.replace(match, replacement.replace as string);
                 }
 
                 if (newPatchedCode === patchedCode) {
@@ -605,11 +623,8 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory, 
                 patchedCode = newPatchedCode;
                 patchedSource = newPatchedSource;
                 patchedFactory = newPatchedFactory;
+                turboMatchStats.patchesApplied++;
             } catch (err) {
-                // ContextMenuAPI uses arguments[0] for injecting React props in a generic way.
-                // In some contexts, this isn't valid syntax, e.g. an arrow function inside a class field.
-                // There is no reliable way to detect whether it's valid syntax, so we just catch and swallow the error here.
-                // It's an expected error and causes no issues.
                 const shouldSuppressError = patch.plugin === "ContextMenuAPI" && err instanceof SyntaxError && err.message.includes("arguments");
                 if (!shouldSuppressError) {
                     logger.error(`Patch by ${patch.plugin} errored (Module id is ${String(moduleId)}): ${replacement.match}\n`, err);
@@ -649,11 +664,138 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory, 
                 patchedBy.delete(patch.plugin);
             }
         }
+    };
+
+    for (let m = 0; m < matchedPatches.length; m++) {
+        const matchEntry = matchedPatches[m];
+        const { patch } = matchEntry;
+
+        const previousPatchedCode = patchedCode;
+        const previousPatchedSource = patchedSource;
+        const previousPatchedFactory = patchedFactory;
+
+        const replacements = patch.replacement as PatchReplacement[];
+
+        if (replacements.length > 1) {
+            const timingsStartLen = IS_REPORTER ? patchTimings.length : 0;
+            const noEffectStartLen = IS_COMPANION_TEST ? reporterData.failedPatches.hadNoEffect.length : 0;
+
+            let candidateCode = patchedCode;
+            let appliedCount = 0;
+            let groupFailed = false;
+            let batchThrew = false;
+
+            const executeBatchedPatch = (IS_DEV || IS_REPORTER)
+                ? traceFunctionWithResults(`patch by ${patch.plugin}`, (code: string, match: string | RegExp, replace: string) => {
+                    if (typeof match !== "string" && match.global) {
+                        match.lastIndex = 0;
+                    }
+
+                    return code.replace(match, replace);
+                })
+                : null;
+
+            for (const replacement of replacements) {
+                if (
+                    shouldCheckBuildNumber &&
+                    ((replacement.fromBuild != null && buildNumber < replacement.fromBuild) || (replacement.toBuild != null && buildNumber > replacement.toBuild))
+                ) {
+                    continue;
+                }
+
+                try {
+                    let newCandidateCode: string;
+                    if (executeBatchedPatch !== null) {
+                        const [patchResult, totalTime] = executeBatchedPatch(candidateCode, replacement.match, replacement.replace as string);
+                        newCandidateCode = patchResult;
+
+                        if (IS_REPORTER) {
+                            patchTimings.push([patch.plugin, moduleId, replacement.match, totalTime]);
+                        }
+                    } else {
+                        const { match } = replacement;
+                        if (typeof match !== "string" && match.global) {
+                            match.lastIndex = 0;
+                        }
+                        newCandidateCode = candidateCode.replace(match, replacement.replace as string);
+                    }
+
+                    if (newCandidateCode === candidateCode) {
+                        if (!(patch.noWarn || replacement.noWarn)) {
+                            logger.warn(`Patch by ${patch.plugin} had no effect (Module id is ${String(moduleId)}): ${replacement.match}`);
+                            if (IS_DEV) {
+                                logger.debug("Function Source:\n", candidateCode);
+                            }
+                            if (IS_COMPANION_TEST)
+                                reporterData.failedPatches.hadNoEffect.push({
+                                    ...patch,
+                                    id: moduleId
+                                });
+                        }
+
+                        if (patch.group) {
+                            logger.warn(`Undoing patch group ${patch.find} by ${patch.plugin} because replacement ${replacement.match} had no effect`);
+                            if (IS_COMPANION_TEST)
+                                reporterData.failedPatches.undoingPatchGroup.push({
+                                    ...patch,
+                                    id: moduleId
+                                });
+                            groupFailed = true;
+                            break;
+                        }
+
+                        continue;
+                    }
+
+                    candidateCode = newCandidateCode;
+                    appliedCount++;
+                } catch {
+                    batchThrew = true;
+                    break;
+                }
+            }
+
+            if (!batchThrew) {
+                if (!groupFailed && appliedCount > 0) {
+                    try {
+                        const pluginsList = [...patchedBy];
+                        if (!patchedBy.has(patch.plugin)) {
+                            pluginsList.push(patch.plugin);
+                        }
+
+                        const newPatchedSource = `// Webpack Module ${String(moduleId)} - Patched by ${pluginsList.join(", ")}\n${candidateCode}\n//# sourceURL=file:///WebpackModule${String(moduleId)}`;
+                        const newPatchedFactory = (0, eval)(newPatchedSource);
+
+                        if (!patchedBy.has(patch.plugin)) {
+                            patchedBy.add(patch.plugin);
+                        }
+
+                        patchedCode = candidateCode;
+                        patchedSource = newPatchedSource;
+                        patchedFactory = newPatchedFactory;
+                        turboMatchStats.patchesApplied += appliedCount;
+                        turboMatchStats.batchedEvals += appliedCount - 1;
+                    } catch {
+                        batchThrew = true;
+                    }
+                }
+            }
+
+            if (batchThrew) {
+                if (IS_REPORTER) patchTimings.length = timingsStartLen;
+                if (IS_COMPANION_TEST) reporterData.failedPatches.hadNoEffect.length = noEffectStartLen;
+                runOneByOne(patch, replacements, previousPatchedCode, previousPatchedSource, previousPatchedFactory);
+            }
+        } else {
+            runOneByOne(patch, replacements, previousPatchedCode, previousPatchedSource, previousPatchedFactory);
+        }
 
         if (!patch.all) {
-            patches.splice(i--, 1);
+            matchEntry.consume();
         }
     }
+
+    turboMatchStats.totalPatchMs += performance.now() - patchStartTime;
 
     if (eager || patchedFactory !== originalFactory) {
         patchedFactory[SYM_ORIGINAL_FACTORY] = originalFactory;

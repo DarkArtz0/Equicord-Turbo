@@ -31,6 +31,12 @@ const componentsIn = new Map<ComponentType, number>();
 const componentsAbove = new Map<ComponentType, number>();
 const componentsBelow = new Map<ComponentType, number>();
 
+const sortedCache = new Map<ServerListRenderPosition, ComponentType[]>([
+    [ServerListRenderPosition.Above, []],
+    [ServerListRenderPosition.In, []],
+    [ServerListRenderPosition.Below, []],
+]);
+
 function getRenderMap(position: ServerListRenderPosition) {
     switch (position) {
         case ServerListRenderPosition.Above:
@@ -42,20 +48,33 @@ function getRenderMap(position: ServerListRenderPosition) {
     }
 }
 
+function rebuildSortedPosition(position: ServerListRenderPosition) {
+    sortedCache.set(
+        position,
+        Array.from(getRenderMap(position).entries())
+            .sort((a, b) => b[1] - a[1])
+            .map(([Component]) => Component)
+    );
+}
+
 export function addServerListElement(position: ServerListRenderPosition, renderFunction: ComponentType, priority = 0) {
     getRenderMap(position).set(renderFunction, priority);
+    rebuildSortedPosition(position);
 }
 
 export function removeServerListElement(position: ServerListRenderPosition, renderFunction: ComponentType) {
-    getRenderMap(position).delete(renderFunction);
+    if (getRenderMap(position).delete(renderFunction)) {
+        rebuildSortedPosition(position);
+    }
 }
 
 export const renderAll = (position: ServerListRenderPosition) => {
-    return Array.from(getRenderMap(position).entries())
-        .sort((a, b) => b[1] - a[1])
-        .map(([Component], i) => (
-            <ErrorBoundary noop key={i}>
-                <Component />
-            </ErrorBoundary>
-        ));
+    const list = sortedCache.get(position);
+    if (!list || list.length === 0) return null;
+
+    return list.map((Component, i) => (
+        <ErrorBoundary noop key={i}>
+            <Component />
+        </ErrorBoundary>
+    ));
 };
