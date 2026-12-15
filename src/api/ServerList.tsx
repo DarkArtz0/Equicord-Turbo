@@ -70,7 +70,7 @@ export function removeServerListElement(position: ServerListRenderPosition, rend
 
 export const renderAll = (position: ServerListRenderPosition) => {
     const list = sortedCache.get(position);
-    if (!list || list.length === 0) return null;
+    if (!list || list.length === 0) return [];
 
     return list.map((Component, i) => (
         <ErrorBoundary noop key={i}>

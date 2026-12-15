@@ -50,7 +50,7 @@ interface DynamicPatchEntry {
 }
 
 const REGEX_META_RE = /[.*+?^${}()|[\]\\]/g;
-const SAFE_ANCHOR_CHARS = /^[A-Za-z0-9_.,:=/-]$/;
+const SAFE_ANCHOR_CHARS = /^[A-Za-z0-9_,:=/-]$/;
 
 export let PATCH_BUCKET_SIZE = 9999;
 
@@ -81,7 +81,7 @@ function compileBucketRegex(items: LiteralBucketItem[]): RegExp | null {
  * Returns null if the regex uses ignoreCase, top-level alternation, or has no guaranteed literal run.
  */
 export function extractSafeAnchor(regex: RegExp): string | null {
-    if (regex.ignoreCase) return null;
+    if (regex.ignoreCase || /\\[xucpPk]/.test(regex.source)) return null;
     const { source } = regex;
 
     let parenDepth = 0;

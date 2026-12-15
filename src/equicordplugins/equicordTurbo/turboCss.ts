@@ -32,7 +32,6 @@ function buildCss(): string {
 [class*="messagesWrapper_"],
 [class*="chatContent_"],
 [class*="membersWrap_"],
-[class*="sidebar_"],
 li[class*="messageListItem_"] {
     contain: layout style;
 }

@@ -67,6 +67,8 @@ pnpm install --frozen-lockfile
 pnpm buildStandalone
 ```
 
+Run `node --test scripts/turbo.test.mjs` to check sidebar rendering, plugin toggles, image loading, and patch matching without launching Discord.
+
 To verify equivalence and run the V8 microbenchmarks locally:
 
 ```bash

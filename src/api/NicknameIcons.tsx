@@ -45,7 +45,7 @@ export function removeNicknameIcon(id: string) {
 }
 
 export function _renderIcons(props: NicknameIconProps) {
-    if (sortedNicknameIcons.length === 0) return null;
+    if (sortedNicknameIcons.length === 0) return [];
 
     return sortedNicknameIcons.map(([id, { factory: NicknameIcon }]) => <NicknameIcon key={id} {...props} />);
 }

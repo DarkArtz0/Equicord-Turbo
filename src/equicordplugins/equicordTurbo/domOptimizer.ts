@@ -28,12 +28,12 @@ function toStaticEmojiUrl(src: string): string | null {
 function optimizeImage(img: HTMLImageElement, asyncDecoding: boolean, freezeAnimatedEmojis: boolean) {
     let changed = false;
 
-    if (asyncDecoding) {
+    if (asyncDecoding && !img.complete && img.closest('[id^="chat-messages-"]')) {
         if (img.decoding !== "async") {
             img.decoding = "async";
             changed = true;
         }
-        if (!img.complete && img.loading !== "lazy") {
+        if (!img.hasAttribute("loading")) {
             img.loading = "lazy";
             changed = true;
         }

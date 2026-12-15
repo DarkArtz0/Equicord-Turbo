@@ -82,6 +82,6 @@ function UserAreaButtons({ props }: { props: UserAreaRenderProps; }) {
 }
 
 export function _renderButtons(props: UserAreaRenderProps) {
-    if (sortedButtons.length === 0) return null;
+    if (sortedButtons.length === 0) return [];
     return [<UserAreaButtons key="vc-user-area-buttons" props={props} />];
 }

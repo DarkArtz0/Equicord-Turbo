@@ -37,7 +37,7 @@
         "lint:fix": "pnpm lint --fix",
         "lint:intl": "node scripts/lintIntl.mjs",
         "lint:patches": "node scripts/lintPatches.mjs",
-        "test": "pnpm buildStandalone && pnpm testTsc && pnpm lint:fix && pnpm fmt:check && pnpm lint:intl && pnpm lint:patches && pnpm generatePluginJson",
+        "test": "node --test scripts/turbo.test.mjs && pnpm buildStandalone && pnpm testTsc && pnpm lint:fix && pnpm fmt:check && pnpm lint:intl && pnpm lint:patches && pnpm generatePluginJson",
         "testWeb": "pnpm lint:fix && pnpm buildWeb && pnpm testTsc",
         "testTsc": "tsc --noEmit"
     },

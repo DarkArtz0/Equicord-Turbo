@@ -25,7 +25,7 @@ export const settings = definePluginSettings({
     },
     cssContainment: {
         type: OptionType.BOOLEAN,
-        description: "Apply safe CSS layout+style containment to message lists, sidebars, and chat containers",
+        description: "Apply safe CSS layout+style containment to message lists, member lists, and chat containers",
         default: true,
         onChange: () => syncTurboCssFromSettings(),
     },
