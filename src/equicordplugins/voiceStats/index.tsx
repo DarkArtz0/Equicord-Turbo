@@ -48,6 +48,10 @@ function flushActiveSessions() {
 }
 
 function startTrackingChannel(channelId: string, myId: string) {
+    if (saveIntervalId) {
+        clearInterval(saveIntervalId);
+        saveIntervalId = null;
+    }
     trackedChannelId = channelId;
     const states = VoiceStateStore.getVoiceStatesForChannel(channelId) ?? {};
     const now = Date.now();

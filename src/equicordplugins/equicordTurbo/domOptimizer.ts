@@ -45,7 +45,7 @@ function optimizeImage(img: HTMLImageElement, asyncDecoding: boolean, freezeAnim
             const currentSrc = img.getAttribute("src") ?? "";
             const staticUrl = toStaticEmojiUrl(currentSrc);
             if (staticUrl) {
-                img.dataset.turboOrigSrc ??= currentSrc;
+                img.dataset.turboOrigSrc = currentSrc;
                 img.setAttribute("src", staticUrl);
                 changed = true;
             }
@@ -193,6 +193,7 @@ export function syncDomOptimizer() {
 
     if (!trimBackgroundMedia) {
         clearIdleTrimTimer();
+        resumeAutoPausedMedia();
     } else if (document.hidden || !document.hasFocus()) {
         onWindowInactive();
     }
@@ -241,6 +242,7 @@ export function startDomOptimizer() {
 export function stopDomOptimizer() {
     active = false;
     clearIdleTrimTimer();
+    resumeAutoPausedMedia();
 
     if (rafId !== null) {
         cancelAnimationFrame(rafId);

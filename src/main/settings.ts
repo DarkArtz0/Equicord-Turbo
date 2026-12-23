@@ -10,7 +10,7 @@ import { SettingsStore } from "@shared/SettingsStore";
 import { mergeDefaults } from "@utils/mergeDefaults";
 import { app, ipcMain } from "electron";
 import { mkdirSync, readFileSync, writeFileSync } from "fs";
-import { rename, writeFile } from "fs/promises";
+import { rename, unlink, writeFile } from "fs/promises";
 
 import { NATIVE_SETTINGS_FILE, SETTINGS_DIR, SETTINGS_FILE } from "./utils/constants";
 
@@ -34,6 +34,7 @@ interface PendingWriter {
     timer: NodeJS.Timeout | null;
     writing: boolean;
     dirty: boolean;
+    generation: number;
 }
 
 const writers: PendingWriter[] = [];
@@ -47,14 +48,22 @@ async function runAsyncWrite(writer: PendingWriter) {
     writer.writing = true;
     do {
         writer.dirty = false;
+        const gen = writer.generation;
         const json = JSON.stringify(writer.getData(), null, 4);
         const tmpFile = `${writer.file}.tmp`;
         try {
             await writeFile(tmpFile, json);
+            if (writer.generation !== gen) {
+                await unlink(tmpFile).catch(() => { });
+                continue;
+            }
             try {
                 await rename(tmpFile, writer.file);
             } catch {
-                await writeFile(writer.file, json);
+                if (writer.generation === gen) {
+                    await writeFile(writer.file, json);
+                }
+                await unlink(tmpFile).catch(() => { });
             }
         } catch (e) {
             console.error(`Failed to write ${writer.name} settings`, e);
@@ -71,11 +80,13 @@ function createDebouncedWriter(name: string, file: string, getData: () => any) {
         timer: null,
         writing: false,
         dirty: false,
+        generation: 0,
     };
     writers.push(writer);
 
     return () => {
         writer.dirty = true;
+        writer.generation++;
         if (writer.timer !== null) {
             clearTimeout(writer.timer);
         }
@@ -93,8 +104,9 @@ export function flushPendingSettingsWrites() {
             clearTimeout(writer.timer);
             writer.timer = null;
         }
-        if (writer.dirty) {
+        if (writer.dirty || writer.writing) {
             writer.dirty = false;
+            writer.generation++;
             try {
                 writeFileSync(writer.file, JSON.stringify(writer.getData(), null, 4));
             } catch (e) {

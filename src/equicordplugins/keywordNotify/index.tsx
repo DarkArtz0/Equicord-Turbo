@@ -231,7 +231,7 @@ export default definePlugin({
         FluxDispatcher.addInterceptor(interceptor);
     },
     stop() {
-        const index = FluxDispatcher._interceptors.indexOf(interceptor);
+        const index = FluxDispatcher._interceptors?.indexOf(interceptor) ?? -1;
         if (index > -1) {
             FluxDispatcher._interceptors.splice(index, 1);
         }

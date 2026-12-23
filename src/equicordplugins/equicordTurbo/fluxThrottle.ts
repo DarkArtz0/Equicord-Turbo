@@ -45,7 +45,7 @@ function interceptor(action: any): boolean {
         }
 
         const currentChannelId = SelectedChannelStore?.getChannelId?.();
-        if (action.channelId && action.channelId !== currentChannelId) {
+        if (action.channelId && currentChannelId && action.channelId !== currentChannelId) {
             return dropAction();
         }
 

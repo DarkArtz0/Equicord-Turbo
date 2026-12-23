@@ -202,7 +202,7 @@ export default definePlugin({
     name: "EquiTweaks",
     description: "A collection of small tweaks and fixes for Discord.",
     tags: ["Appearance", "Commands", "Utility"],
-    dependencies: ["CommandsAPI", "HeaderBarAPI"],
+    dependencies: ["CommandsAPI", "HeaderBarAPI", "MessageEventsAPI"],
     authors: [
         Devs.thororen,
         Devs.nyx,

@@ -13,6 +13,7 @@ export default definePlugin({
     name: "AtSomeone",
     authors: [Devs.Joona],
     description: "Mention someone randomly",
+    dependencies: ["MessageEventsAPI"],
     tags: ["Chat", "Fun"],
     patches: [
         {

@@ -172,23 +172,29 @@ export function startDependenciesRecursive(p: Plugin) {
     return { restartNeeded, failures };
 }
 
+const wrappedFluxHandlers = new WeakSet<Function>();
+
 export function subscribePluginFluxEvents(p: Plugin, fluxDispatcher: typeof FluxDispatcher) {
     if (p.flux && !subscribedFluxEventsPlugins.has(p.name) && (!IS_REPORTER || isReporterTestable(p, ReporterTestable.FluxEvents))) {
         subscribedFluxEventsPlugins.add(p.name);
 
         logger.debug("Subscribing to flux events of plugin", p.name);
         for (const [event, handler] of Object.entries(p.flux)) {
-            const wrappedHandler = p.flux[event] = function () {
-                if (p.name === "Encryptcord" && event === "MESSAGE_CREATE") return;
-                try {
-                    const res = handler!.apply(p, arguments as any);
-                    return res instanceof Promise
-                        ? res.catch(e => logger.error(`${p.name}: Error while handling ${event}\n`, e))
-                        : res;
-                } catch (e) {
-                    logger.error(`${p.name}: Error while handling ${event}\n`, e);
-                }
-            };
+            if (!handler) continue;
+            const wrappedHandler = wrappedFluxHandlers.has(handler)
+                ? handler
+                : (p.flux[event] = function () {
+                    if (p.name === "Encryptcord" && event === "MESSAGE_CREATE") return;
+                    try {
+                        const res = handler.apply(p, arguments as any);
+                        return res instanceof Promise
+                            ? res.catch(e => logger.error(`${p.name}: Error while handling ${event}\n`, e))
+                            : res;
+                    } catch (e) {
+                        logger.error(`${p.name}: Error while handling ${event}\n`, e);
+                    }
+                });
+            wrappedFluxHandlers.add(wrappedHandler);
 
             fluxDispatcher.subscribe(event as FluxEvents, wrappedHandler);
         }

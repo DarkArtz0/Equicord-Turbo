@@ -66,7 +66,7 @@ export class SettingsStore<T extends object> {
                     return target;
                 }
 
-                let v = target[key];
+                let v = Reflect.get(target, key, receiver);
 
                 const proxyContext = self.proxyContexts.get(target);
                 if (proxyContext == null) {

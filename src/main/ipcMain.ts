@@ -127,18 +127,23 @@ ipcMain.handle(IpcEvents.OPEN_THEMES_FOLDER, () => shell.openPath(THEMES_DIR));
 ipcMain.handle(IpcEvents.OPEN_SETTINGS_FOLDER, () => shell.openPath(SETTINGS_DIR));
 
 let fsWatchers = [] as FSWatcher[];
+let watcherGeneration = 0;
 
 ipcMain.handle(IpcEvents.INIT_FILE_WATCHERS, ({ sender }) => {
     fsWatchers.forEach(w => w.close());
+    fsWatchers = [];
+    const gen = ++watcherGeneration;
 
     let quickCssWatcher: FSWatcher | undefined;
     let rendererCssWatcher: FSWatcher | undefined;
 
     open(QUICK_CSS_PATH, "a+").then(fd => {
         fd.close();
+        if (gen !== watcherGeneration || sender.isDestroyed()) return;
         quickCssWatcher = watch(QUICK_CSS_PATH, { persistent: false }, debounce(async () => {
             sender.postMessage(IpcEvents.QUICK_CSS_UPDATE, await readCss());
         }, 50));
+        fsWatchers.push(quickCssWatcher);
     }).catch(() => { });
 
     const themesWatcher = watch(THEMES_DIR, { persistent: false }, debounce(() => {
@@ -151,9 +156,10 @@ ipcMain.handle(IpcEvents.INIT_FILE_WATCHERS, ({ sender }) => {
         });
     }
 
-    fsWatchers = [quickCssWatcher, themesWatcher, rendererCssWatcher].filter(Boolean) as FSWatcher[];
+    fsWatchers = [themesWatcher, rendererCssWatcher].filter(Boolean) as FSWatcher[];
 
     sender.once("destroyed", () => {
+        if (gen === watcherGeneration) watcherGeneration++;
         quickCssWatcher?.close();
         themesWatcher.close();
         rendererCssWatcher?.close();
