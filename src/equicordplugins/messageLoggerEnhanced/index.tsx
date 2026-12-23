@@ -224,7 +224,7 @@ async function processMessageFetch(response: FetchMessagesResponse) {
             }
         }
 
-        const fetchUser = (id: string) => UserStore.getUser(id) || response.body.find(e => e.author.id === id);
+        const fetchUser = (id: string) => UserStore.getUser(id) || response.body.find(e => e.author?.id === id)?.author;
 
         for (let i = 0, len = messages.length; i < len; i++) {
             const record = messages[i];

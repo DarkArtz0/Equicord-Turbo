@@ -16,9 +16,12 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+import { proxyLazy } from "@utils/lazy";
 import { PluginNative } from "@utils/types";
-import { findByCodeLazy, findLazy } from "@webpack";
+import { User } from "@vencord/discord-types";
+import { find, findByCodeLazy, findLazy } from "@webpack";
 import { ChannelStore, moment, UserStore } from "@webpack/common";
+import type { Constructor } from "type-fest";
 
 import { DBMessageStatus } from "../db";
 import { LoggedMessageJSON } from "../types";
@@ -27,7 +30,10 @@ import { DISCORD_EPOCH } from "./index";
 import { memoize } from "./memoize";
 
 const MessageClass: any = findLazy(m => m?.prototype?.isEdited);
-const AuthorClass = findLazy(m => m?.prototype?.getAvatarURL);
+const AuthorClass = proxyLazy(() =>
+    (UserStore.getCurrentUser()?.constructor as Constructor<Partial<User>> | undefined)
+    ?? find(m => m?.prototype?.getAvatarURL && typeof m?.prototype?.isPremiumWithFractionalPremiumOnly === "function") as Constructor<Partial<User>>
+);
 const sanitizeEmbed = findByCodeLazy('"embed_"),');
 
 export function getGuildIdByChannel(channel_id: string) {
@@ -86,10 +92,16 @@ const getTimestamp = (timestamp: any): Date => {
     return new Date(timestamp);
 };
 
+function toUserRecord(user: Partial<User> | null | undefined) {
+    if (!user) return user;
+    return (user.id ? UserStore.getUser(user.id) : undefined) ?? (typeof user.isPremiumWithFractionalPremiumOnly === "function" ? user : new AuthorClass(user));
+}
+
 export const mapTimestamp = (m: any) => {
     if (m.timestamp) m.timestamp = getTimestamp(m.timestamp);
     if (m.editedTimestamp) m.editedTimestamp = getTimestamp(m.editedTimestamp);
     if (m.embeds) m.embeds = m.embeds.map(e => sanitizeEmbed(m.channel_id, m.id, e));
+    if (m.author) m.author = toUserRecord(m.author);
     return m;
 };
 
@@ -110,8 +122,17 @@ export const messageJsonToMessageClass = memoize((log: { message: LoggedMessageJ
     if (message.firstEditTimestamp)
         message.firstEditTimestamp = getTimestamp(message.firstEditTimestamp);
 
-    message.author = UserStore.getUser(message.author.id) ?? new AuthorClass(message.author);
+    message.author = toUserRecord(message.author);
     message.author.nick = message.author.globalName ?? message.author.username;
+
+    if (message.referenced_message?.author)
+        message.referenced_message.author = toUserRecord(message.referenced_message.author);
+
+    if (message.interaction?.user)
+        message.interaction.user = toUserRecord(message.interaction.user);
+
+    if (message.interactionMetadata?.user)
+        message.interactionMetadata.user = toUserRecord(message.interactionMetadata.user);
 
     message.embeds = message.embeds.map(e => sanitizeEmbed(message.channel_id, message.id, e));
 
