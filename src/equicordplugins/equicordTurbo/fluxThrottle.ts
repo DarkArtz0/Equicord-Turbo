@@ -74,20 +74,34 @@ function interceptor(action: any): boolean {
     }
 
     if (type === "VOICE_STATE_UPDATES" && cfg.throttleVoiceStateUpdates && Array.isArray(action.voiceStates)) {
-        const selectedGuildId = SelectedGuildStore?.getGuildId?.();
         const currentUserId = UserStore?.getCurrentUser?.()?.id;
-        const myVoiceGuildId = currentUserId ? VoiceStateStore?.getVoiceStateForUser?.(currentUserId)?.guildId : undefined;
+        if (!currentUserId || action.voiceStates.length === 0) {
+            return passAction();
+        }
 
-        let touchesActiveGuild = false;
+        const selectedGuildId = SelectedGuildStore?.getGuildId?.();
+        const selectedVoiceChannelId = SelectedChannelStore?.getVoiceChannelId?.();
+        const myVoiceState = VoiceStateStore?.getVoiceStateForUser?.(currentUserId);
+        const myVoiceGuildId = myVoiceState?.guildId;
+        const myVoiceChannelId = myVoiceState?.channelId;
+
+        let touchesActiveOrSelf = false;
         for (let i = 0; i < action.voiceStates.length; i++) {
             const vs = action.voiceStates[i];
-            if (vs?.guildId && (vs.guildId === selectedGuildId || vs.guildId === myVoiceGuildId)) {
-                touchesActiveGuild = true;
+            if (
+                !vs?.guildId ||
+                vs.userId === currentUserId ||
+                vs.guildId === selectedGuildId ||
+                vs.guildId === myVoiceGuildId ||
+                (selectedVoiceChannelId && (vs.channelId === selectedVoiceChannelId || vs.oldChannelId === selectedVoiceChannelId)) ||
+                (myVoiceChannelId && (vs.channelId === myVoiceChannelId || vs.oldChannelId === myVoiceChannelId))
+            ) {
+                touchesActiveOrSelf = true;
                 break;
             }
         }
 
-        if (!touchesActiveGuild) {
+        if (!touchesActiveOrSelf) {
             const now = Date.now();
             const minInterval = Math.max(100, Number(cfg.presenceThrottleMs) || 2000);
             if (now - lastVoiceAt < minInterval) {
@@ -114,6 +128,8 @@ export function startFluxThrottle() {
 export function stopFluxThrottle() {
     active = false;
     turboPluginStats.active = false;
+    lastPresenceAt = 0;
+    lastVoiceAt = 0;
     typingLastSeen.clear();
 
     const list = FluxDispatcher._interceptors;

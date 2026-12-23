@@ -10,7 +10,7 @@ import test from "node:test";
 
 import { transformSync } from "esbuild";
 
-function loadModule(path, extra = "") {
+function loadModule(path, extra = "", extraMocks = {}) {
     const source = readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
     const { code } = transformSync(source + extra, { loader: "tsx", format: "cjs", jsx: "transform" });
     const mod = { exports: {} };
@@ -20,7 +20,8 @@ function loadModule(path, extra = "") {
         "@utils/Logger": { Logger: class {} },
         "@webpack": { findComponentByCodeLazy: () => null },
         "@components/ErrorBoundary": { wrap: component => component },
-        "@components/ServerListItem": {}
+        "@components/ServerListItem": {},
+        ...extraMocks,
     };
     const react = { createElement: (type, props, child) => ({ type, props, child }) };
     new Function("module", "require", "React", code)(mod, id => mocks[id], react);
@@ -83,4 +84,58 @@ test("Turbo leaves sidebar layout and image loading alone", () => {
     img.hasAttribute = () => true;
     optimizeImage(img, true, false);
     assert.equal(img.loading, "eager");
+});
+
+test("fluxThrottle never drops self, unknown-user, DM, or selected-channel VOICE_STATE_UPDATES", () => {
+    let currentUserId = undefined;
+    const selectedGuildId = "guild-selected";
+    let selectedVoiceChannelId = undefined;
+    const myVoiceState = undefined;
+    const stats = { active: false, eventsDropped: 0, eventsAllowed: 0 };
+    const interceptors = [];
+
+    const { interceptor, startFluxThrottle, stopFluxThrottle } = loadModule(
+        "equicordplugins/equicordTurbo/fluxThrottle.ts",
+        "\nexport { interceptor };",
+        {
+            "./settings": { settings: { store: { throttleVoiceStateUpdates: true, presenceThrottleMs: 10000 } } },
+            "./state": { turboPluginStats: stats },
+            "@webpack/common": {
+                FluxDispatcher: {
+                    _interceptors: interceptors,
+                    addInterceptor: fn => interceptors.push(fn),
+                },
+                SelectedChannelStore: {
+                    getChannelId: () => "text-1",
+                    getVoiceChannelId: () => selectedVoiceChannelId,
+                },
+                SelectedGuildStore: {
+                    getGuildId: () => selectedGuildId,
+                },
+                UserStore: {
+                    getCurrentUser: () => (currentUserId ? { id: currentUserId } : undefined),
+                },
+                VoiceStateStore: {
+                    getVoiceStateForUser: () => myVoiceState,
+                },
+            },
+        }
+    );
+
+    startFluxThrottle();
+
+    assert.equal(interceptor({ type: "VOICE_STATE_UPDATES", voiceStates: [{ userId: "other-1", guildId: "guild-other", channelId: "vc-9" }] }), false);
+    assert.equal(interceptor({ type: "VOICE_STATE_UPDATES", voiceStates: [{ userId: "other-2", guildId: "guild-other", channelId: "vc-9" }] }), false);
+
+    currentUserId = "me";
+    assert.equal(interceptor({ type: "VOICE_STATE_UPDATES", voiceStates: [{ userId: "other-1", guildId: "guild-other", channelId: "vc-9" }] }), false);
+    assert.equal(interceptor({ type: "VOICE_STATE_UPDATES", voiceStates: [{ userId: "other-2", guildId: "guild-other", channelId: "vc-9" }] }), true);
+
+    assert.equal(interceptor({ type: "VOICE_STATE_UPDATES", voiceStates: [{ userId: "me", guildId: "guild-other", channelId: "vc-9" }] }), false);
+    assert.equal(interceptor({ type: "VOICE_STATE_UPDATES", voiceStates: [{ userId: "other-3", channelId: "dm-1" }] }), false);
+
+    selectedVoiceChannelId = "vc-target";
+    assert.equal(interceptor({ type: "VOICE_STATE_UPDATES", voiceStates: [{ userId: "other-4", guildId: "guild-other", channelId: "vc-target" }] }), false);
+
+    stopFluxThrottle();
 });
