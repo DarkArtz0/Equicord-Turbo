@@ -1206,10 +1206,6 @@ export const EquicordDevs = Object.freeze({
         name: "busyboxkitty",
         id: 1312185484159483948n
     },
-    BioTomateDE: {
-        name: "BioTomateDE",
-        id: 553499669226061844n
-    },
     korzi: {
         name: "korzi",
         id: 740966310875365416n
@@ -1382,6 +1378,14 @@ export const EquicordDevs = Object.freeze({
         name: "DarkArtz0",
         id: 0n
     },
+    rusk: {
+        name: "rusk",
+        id: 1143039379317719121n
+    },
+    Miguelki: {
+        name: "Miguelki",
+        id: 523415130751500298n
+    }
 } satisfies Record<string, Dev>);
 
 // iife so #__PURE__ works correctly

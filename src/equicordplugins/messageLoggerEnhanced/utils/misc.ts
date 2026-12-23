@@ -16,6 +16,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+import { DBMessageStatus } from "@equicordplugins/messageLoggerEnhanced/db";
+import { LoggedMessageJSON } from "@equicordplugins/messageLoggerEnhanced/types";
 import { proxyLazy } from "@utils/lazy";
 import { PluginNative } from "@utils/types";
 import { User } from "@vencord/discord-types";
@@ -23,8 +25,6 @@ import { find, findByCodeLazy, findLazy } from "@webpack";
 import { ChannelStore, moment, UserStore } from "@webpack/common";
 import type { Constructor } from "type-fest";
 
-import { DBMessageStatus } from "../db";
-import { LoggedMessageJSON } from "../types";
 import { DEFAULT_ATTACHMENT_FILE_EXTENSIONS, DEFAULT_IMAGE_CACHE_DIR } from "./constants";
 import { DISCORD_EPOCH } from "./index";
 import { memoize } from "./memoize";

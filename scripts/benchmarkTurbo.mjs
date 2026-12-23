@@ -10,10 +10,10 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 
 import { hash as h64 } from "@intrnl/xxhash64";
+import { SettingsStore } from "@shared/SettingsStore";
+import { runtimeHashMessageKey } from "@utils/intlHash";
+import { proxyLazy } from "@utils/lazy";
 
-import { SettingsStore } from "../src/shared/SettingsStore";
-import { runtimeHashMessageKey } from "../src/utils/intlHash";
-import { proxyLazy } from "../src/utils/lazy";
 import { findMatchingPatches, resetPatchIndex, setPatchBucketSize } from "../src/webpack/turboPatchIndex";
 
 // ---------- 1. Equivalence Tests ----------

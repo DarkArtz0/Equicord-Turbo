@@ -1,6 +1,6 @@
 {
     "name": "equicord",
-    "version": "1.15.22.1",
+    "version": "1.15.23.0",
     "private": "true",
     "description": "The other cutest Discord client mod",
     "homepage": "https://github.com/DarkArtz0/Equicord-Turbo#readme",
@@ -67,7 +67,6 @@
         "@types/node": "catalog:",
         "@types/react": "catalog:",
         "@types/react-dom": "catalog:",
-        "@types/yazl": "catalog:",
         "@vencord/discord-types": "link:packages/discord-types",
         "diff": "catalog:",
         "esbuild": "catalog:",
@@ -94,5 +93,5 @@
     "engines": {
         "node": ">=22"
     },
-    "packageManager": "pnpm@12.28.0"
+    "packageManager": "pnpm@12.29.0"
 }
